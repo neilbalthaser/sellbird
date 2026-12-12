@@ -40,7 +40,7 @@ _NON_RETRYABLE_PATTERNS = (
 )
 
 
-PROVIDER_LABELS = {"claude": "Claude", "codex": "Codex"}
+PROVIDER_LABELS = {"claude": "Claude", "codex": "Codex", "sal": "Sal (Local)"}
 
 # Settings key holding the brain's last health transition, for `sellbird
 # status` and the dashboard: {"provider", "status": "ok"|"paused", "reason",
@@ -113,6 +113,7 @@ class Brain:
         self.provider = self.config.provider
         self.model = self.config.model
         self.codex = None
+        self.sal = None
         # Whether the last think_json got no reply at all (an outage, logout,
         # rate limit or timeout), as opposed to a reply that wasn't valid
         # JSON. Callers that count model failures must not count outages.
@@ -130,6 +131,10 @@ class Brain:
                 model=self.model, reasoning_effort=self.config.reasoning_effort
             )
             self.quota = CodexQuotaClient(self.codex)
+        elif self.provider == "sal":
+            from sellbird.sal_runtime import SalClient, SalQuotaClient
+            self.sal = SalClient(model=self.model)
+            self.quota = SalQuotaClient()
         else:
             # Lazy import avoids a cycle (quota -> usage -> state).
             from sellbird.integrations.quota import QuotaClient
@@ -166,6 +171,8 @@ class Brain:
         PROVIDER_RECHECK_SECONDS, so a persistent problem doesn't start
         runtimes every heartbeat.
         """
+        if self.provider == "sal":
+            return await self._sal_preflight()
         if self.provider != "codex":
             return await self._claude_preflight()
         from sellbird.codex import CodexError
@@ -222,9 +229,24 @@ class Brain:
             await self._mark_available()
         return ""
 
+    async def _sal_preflight(self) -> str:
+        """Sal (Local): verify ~/.sal/inference.json exists and /health responds."""
+        from sellbird.sal_runtime import SalRuntimeError
+
+        try:
+            await self.sal.preflight()
+        except SalRuntimeError as e:
+            await self._mark_unavailable(e)
+            return self.unavailable
+        if self.unavailable:
+            await self._mark_available()
+        return ""
+
     def _fingerprint(self):
         if self.provider == "codex":
             return self.codex.fingerprint()
+        if self.provider == "sal":
+            return self.sal.fingerprint()
         from sellbird.claude_runtime import fingerprint
         return fingerprint()
 
@@ -294,6 +316,11 @@ class Brain:
         if self.transport is not None:
             return await self._think_transport(prompt, expect_json=expect_json,
                                                timeout=timeout, agent=agent, task=task)
+        if self.provider == "sal":
+            return await self._think_sal(
+                prompt, session_id=session_id, expect_json=expect_json,
+                timeout=timeout, max_retries=max_retries, agent=agent, task=task,
+            )
         if self.provider == "codex":
             return await self._think_codex(
                 prompt, session_id=session_id, timeout=timeout,
@@ -514,6 +541,85 @@ class Brain:
         )
         return ""
 
+    async def _think_sal(
+        self,
+        prompt: str,
+        session_id: str | None,
+        expect_json: bool,
+        timeout: float,
+        max_retries: int,
+        agent: str,
+        task: str,
+    ) -> str:
+        """One local inference call through Sal's loopback MLX server."""
+        from sellbird.sal_runtime import SalRuntimeError
+
+        logger.debug(f"Brain call via Sal (Local) (label={session_id})")
+        last_error = ""
+        for attempt in range(max_retries + 1):
+            if attempt > 0:
+                delay = RETRY_BASE_DELAY * (2 ** (attempt - 1))
+                logger.info(
+                    f"Retrying Sal local call in {delay:.0f}s "
+                    f"(attempt {attempt + 1}/{max_retries + 1})..."
+                )
+                await asyncio.sleep(delay)
+            try:
+                result = await self.sal.run(
+                    prompt,
+                    expect_json=expect_json,
+                    timeout=timeout,
+                    agent=agent,
+                    task=task,
+                )
+            except SalRuntimeError as e:
+                last_error = str(e)
+                if e.retryable and attempt < max_retries:
+                    logger.warning(f"Sal local call failed: {e}")
+                    continue
+                logger.error(f"Sal local call failed: {e}")
+                if e.kind in ("setup", "auth", "unavailable"):
+                    await self._mark_unavailable(e)
+                return ""
+            except Exception as e:
+                logger.error(f"Sal local call failed unexpectedly ({type(e).__name__}).")
+                return ""
+
+            if self.unavailable:
+                await self._mark_available()
+            try:
+                await self.state.increment_usage(provider="sal")
+            except Exception as e:
+                logger.warning(f"Failed to record Sal usage counter: {e}")
+            try:
+                await self._record_sal_usage(result, agent=agent, task=task,
+                                             label=session_id or "")
+            except Exception as e:
+                logger.warning(f"Failed to record Sal usage event: {e}")
+            return result.text
+
+        logger.error(
+            f"Sal local call failed after {max_retries + 1} attempts. "
+            f"Last error: {str(last_error)[:200]}"
+        )
+        return ""
+
+    async def _record_sal_usage(self, result, agent: str, task: str, label: str):
+        """One usage row per local Sal call ($0.00 cost)."""
+        if not agent and label.startswith("sellbird-"):
+            agent = label[len("sellbird-"):].split("-")[0]
+        await self.state.record_usage_event(
+            agent=agent,
+            task=task or label,
+            session_id="",
+            model=result.model,
+            duration_ms=result.duration_ms,
+            num_turns=1,
+            source="sal_local",
+            provider="sal",
+            **result.usage,
+        )
+
     async def _record_codex_usage(self, result, agent: str, task: str, label: str):
         """One usage row per Codex call. ChatGPT plans aren't billed per
         token, so cost is recorded as 0 rather than estimated."""
@@ -617,7 +723,7 @@ class Brain:
             + "\n\nRespond ONLY with valid JSON. No markdown, no explanation."
         )
         response = await self.think(
-            full_prompt, session_id=session_id, agent=agent, task=task
+            full_prompt, session_id=session_id, expect_json=True, agent=agent, task=task
         )
         self.last_reply_empty = not response
         if not response:

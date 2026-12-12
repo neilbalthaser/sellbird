@@ -927,9 +927,11 @@ class SetupWizard:
 
         # Show what's configured
         checks = {
-            ("Codex CLI (ChatGPT plan)" if self.brain_config.provider == "codex"
-             else "Claude Code CLI"): (_check_codex_cli() if self.brain_config.provider == "codex"
-                                      else _check_claude_cli()),
+            ({"codex": "Codex CLI (ChatGPT plan)", "sal": "Sal (Local Brain)"}.get(
+                self.brain_config.provider, "Claude Code CLI"
+            )): (True if self.brain_config.provider == "sal"
+                 else (_check_codex_cli() if self.brain_config.provider == "codex"
+                       else _check_claude_cli())),
             "Instantly API": bool(self.env_vars.get("INSTANTLY_API_KEY")),
             "LinkedIn": bool(self.env_vars.get("LINKEDIN_EMAIL")),
             "Cloudflare Crawl": bool(self.env_vars.get("CLOUDFLARE_ACCOUNT_ID")),
