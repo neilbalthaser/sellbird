@@ -578,6 +578,10 @@ def _needs_setup() -> bool:
 
 def _start_parent_watchdog():
     """When spawned by Sal (SAL_PARENT_PID set), exit cleanly if Sal dies (even on SIGKILL)."""
+    import os
+    import threading
+    import time as _time
+
     raw = os.environ.get("SAL_PARENT_PID", "").strip()
     if not raw.isdigit():
         return
@@ -585,11 +589,9 @@ def _start_parent_watchdog():
     if parent_pid <= 1:
         return
 
-    import threading
-
     def _watch():
         while True:
-            time.sleep(2.0)
+            _time.sleep(2.0)
             try:
                 os.kill(parent_pid, 0)
             except OSError:
