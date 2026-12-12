@@ -398,6 +398,33 @@ async def seed(db_path: Path):
     await state.log_action("reply_classified", "handler", {"prospect": "Elena Morales (Summit Ridge)", "intent": "interested"})
     await state.log_action("reply_classified", "handler", {"prospect": "Jordan Patel (Northstar Civil)", "intent": "question"})
 
+    # Seed & confirm all free buying signals so OpenStreetMap discovery + free site profiling work live
+    from sellbird.signals import seed_signal_catalog
+    await seed_signal_catalog(state)
+    for sig in await state.get_signal_codes():
+        if (sig.get("cost_note") or "").lower().startswith(("free", "included")):
+            await state.set_signal_status(sig["code"], "confirmed")
+
+    # Enable LinkedIn Social Playbooks and seed 1 realistic LinkedIn post draft waiting for approval
+    from sellbird import social as social_mod
+    await social_mod.set_active(state, "what_we_learned", True)
+    await social_mod.set_active(state, "finished_work", True)
+    await social_mod.draft(
+        state,
+        playbook_key="what_we_learned",
+        platform="linkedin",
+        body=(
+            "Most 30-to-100 person law firms we audit are paying $800-$1,800/month across per-seat "
+            "outreach lists and cloud AI add-ons — while partners still worry about sending firm context "
+            "to third-party models.\n\n"
+            "Running local AI directly on the Macs your team already owns flips both equations: "
+            "$0 in per-seat model fees, human-in-the-loop approval on every draft, and client data "
+            "never leaves the office.\n\n"
+            "Happy to share the 15-minute stack audit checklist we use with Filevine firms — drop a comment if helpful."
+        ),
+        media_note="Optional screenshot of Sal + Sellbird running locally at $0.00 inference cost.",
+    )
+
     print(f"Seeded LegalTechSkills demo database at {db_path}")
 
 
