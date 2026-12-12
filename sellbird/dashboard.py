@@ -4765,7 +4765,31 @@ def build_app(*, guard: Middleware | None = None, routers: Sequence[APIRouter] =
 
 def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
     """Start the dashboard server (loopback only, token required)."""
+    import signal
+    import threading
+    import time
     import uvicorn
+
+    raw_parent = os.environ.get("SAL_PARENT_PID", "").strip()
+    if raw_parent.isdigit() and int(raw_parent) > 1:
+        parent_pid = int(raw_parent)
+
+        def _watch_parent():
+            while True:
+                time.sleep(2.0)
+                try:
+                    os.kill(parent_pid, 0)
+                except OSError:
+                    # Parent Sal process exited (or was SIGKILL'd by Xcode): stop any child heartbeat and self.
+                    try:
+                        if _sellbird_process is not None and _sellbird_process.poll() is None:
+                            _sellbird_process.terminate()
+                    except Exception:
+                        pass
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    return
+
+        threading.Thread(target=_watch_parent, name="sal-parent-watchdog", daemon=True).start()
 
     try:
         bind = _check_loopback_bind(host)

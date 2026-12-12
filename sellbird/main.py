@@ -543,12 +543,6 @@ def _needs_setup() -> bool:
     from sellbird.paths import PROJECT_ROOT
     from sellbird.config import _find_config_file, ConfigFileNotFoundError
 
-    env_file = PROJECT_ROOT / ".env"
-
-    # If .env doesn't exist, definitely needs setup
-    if not env_file.exists():
-        return True
-
     # sellbird.local.yaml wins over the tracked sellbird.yaml template, same
     # resolution order the real config loader uses (see config.py).
     try:
@@ -565,14 +559,49 @@ def _needs_setup() -> bool:
         company = (config.get("persona") or {}).get("company", "")
         if company in ("Your Company", ""):
             return True
+        brain_provider = str((config.get("brain") or {}).get("provider") or "").strip().lower()
+        email_provider = str(((config.get("channels") or {}).get("email") or {}).get("provider") or "").strip().lower()
     except Exception:
+        return True
+
+    # When running integrated inside Sal (both local brain and Sal mail bridge),
+    # no .env keys are required to start the engine.
+    if brain_provider == "sal" and email_provider == "sal":
+        return False
+
+    env_file = PROJECT_ROOT / ".env"
+    if not env_file.exists():
         return True
 
     return False
 
 
+def _start_parent_watchdog():
+    """When spawned by Sal (SAL_PARENT_PID set), exit cleanly if Sal dies (even on SIGKILL)."""
+    raw = os.environ.get("SAL_PARENT_PID", "").strip()
+    if not raw.isdigit():
+        return
+    parent_pid = int(raw)
+    if parent_pid <= 1:
+        return
+
+    import threading
+
+    def _watch():
+        while True:
+            time.sleep(2.0)
+            try:
+                os.kill(parent_pid, 0)
+            except OSError:
+                os.kill(os.getpid(), signal.SIGTERM)
+                return
+
+    threading.Thread(target=_watch, name="sal-parent-watchdog", daemon=True).start()
+
+
 async def _run_with_signals():
     """Run the heartbeat with SIGINT/SIGTERM wired to a graceful shutdown."""
+    _start_parent_watchdog()
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
 
