@@ -23,7 +23,8 @@ from fastapi.responses import JSONResponse
 
 from sellbird.mailboxes import (
     HARD_MAX_INBOX_CAP, MAIN, ConnectRefused, MailboxStore, build_provider,
-    check_provider_allows_inboxes, connect_oauth_mailbox, connect_smtp_mailbox, load_inboxes,
+    check_provider_allows_inboxes, connect_oauth_mailbox, connect_sal_mailbox,
+    connect_smtp_mailbox, load_inboxes,
 )
 from sellbird.secrets import SecretStore, SecretStoreUnavailable
 
@@ -76,19 +77,52 @@ async def _row(store: MailboxStore, mailbox_id: str) -> dict | None:
 @router.get("/api/inboxes")
 async def list_inboxes():
     from sellbird.integrations.mail_provider import NATIVE_PROVIDERS, get_mail_provider
+    from sellbird.integrations.sal_mail import is_sal_dry_run, list_sal_accounts
 
     store = _store()
     await store.init_db()
     config, env = _config_env()
     email = config.channels.email
-    native = (email.provider or "").strip().lower() in NATIVE_PROVIDERS
+    provider_name = (email.provider or "").strip().lower()
+    native = provider_name in NATIVE_PROVIDERS
     main = get_mail_provider(config, env) if native else None
     inboxes = await load_inboxes(store, config, env, main)
     rows = {r["id"]: r for r in await store.list_mailboxes()}
+
+    sal_accounts: list[dict] = []
+    sal_by_id: dict[str, dict] = {}
+    if provider_name == "sal":
+        sal_accounts = await list_sal_accounts()
+        sal_by_id = {str(a.get("id") or ""): a for a in sal_accounts if a.get("id")}
+
     out = []
     for inbox in inboxes.inboxes.values():
         row = rows.get(inbox.id, {})
-        if not inbox.connected:
+        connect_hint = (MAIN_CONNECT_HINTS.get(provider_name, "")
+                        if inbox.main and not inbox.connected else "")
+        sal_issue = ""
+        if not inbox.main and row.get("connection") == "sal":
+            try:
+                import json as _json
+                sal_id = str((_json.loads(row.get("settings_json") or "{}") or {}).get("sal_account_id") or "")
+            except Exception:
+                sal_id = ""
+            acct = sal_by_id.get(sal_id)
+            if sal_by_id and acct is None:
+                sal_issue = "This account was removed from Sal Settings → Mail. Remove it here or reconnect it in Sal."
+            elif acct is not None and acct.get("is_managed_by_sal"):
+                sal_issue = (
+                    "Currently managed by Sal. Open Sal Settings → Mail, edit this account, and turn "
+                    "\"Sal manages this inbox\" off so Sal's automatic triage won't move prospect replies "
+                    "or bounces out of INBOX."
+                )
+            elif acct is not None and not acct.get("can_send"):
+                sal_issue = "Sending is not yet enabled for this account type in Sal. Use a Gmail or SMTP/IMAP account."
+
+        if sal_issue:
+            state = "not_connected"
+            connect_hint = sal_issue
+        elif not inbox.connected:
             state = "not_connected"
         elif inbox.paused_reason:
             state = "paused"
@@ -108,15 +142,16 @@ async def list_inboxes():
             "cold_sent_today": inbox.sent_today,
             "first_emails_waiting": max(0, inbox.queued_first),
             "warmup_started_at": row.get("warmup_started_at") or "",
-            "connect_hint": (MAIN_CONNECT_HINTS.get((email.provider or "").strip().lower(), "")
-                             if inbox.main and not inbox.connected else ""),
+            "connect_hint": connect_hint,
         })
     paused = await store.get_setting("sending_paused") or ""
     return {
         "inboxes": out,
         "several": inboxes.several,
         "native": native,
-        "provider": (email.provider or "").strip().lower(),
+        "provider": provider_name,
+        "dry_run": is_sal_dry_run() if provider_name == "sal" else False,
+        "sal_accounts": sal_accounts,
         "max_daily_sends": email.max_daily_sends,
         "per_inbox_daily_cap": getattr(email, "per_inbox_daily_cap", 30),
         "pools": {cid: sorted(MAIN_PATH if m == MAIN else m for m in ids)
@@ -396,10 +431,12 @@ async def connect_main_mailbox():
 @router.post("/api/inboxes/connect/{kind}")
 async def connect_inbox(kind: str, request: Request):
     global _connect_task
-    if kind not in ("gmail", "microsoft", "smtp"):
-        return _refuse("Connect gmail, microsoft or smtp.", 404)
+    if kind not in ("gmail", "microsoft", "smtp", "sal"):
+        return _refuse("Connect gmail, microsoft, smtp or sal.", 404)
     body = await _body(request)
     config, env = _config_env()
+    if kind == "sal":
+        return await _connect_sal(body, config, env)
     try:
         check_provider_allows_inboxes(config)
         address, name, warmup = _connect_fields(body)
@@ -456,6 +493,56 @@ async def _connect_smtp(body, address, name, warmup, config, env):
                            details={"inbox": address, "provider": "smtp"})
     ok, detail = await _test(await store.get_mailbox(mailbox_id), config, env, secrets)
     return {"success": True, "address": address, "test_ok": ok, "test_detail": detail}
+
+
+async def _connect_sal(body: dict, config, env):
+    from sellbird.integrations.sal_mail import list_sal_accounts
+
+    account_id = str(body.get("account_id") or "").strip()
+    name = body.get("name") or ""
+    warmup = body.get("warmup_started") or ""
+    if not account_id:
+        return _refuse("Select a Sal email account to add.")
+    if not isinstance(name, str) or len(name) > 100 or any(c in name for c in "\r\n<>\""):
+        return _refuse("A name is up to 100 characters, on one line, without < > or \".")
+    if not isinstance(warmup, str):
+        return _refuse("Give the warmup start as YYYY-MM-DD.")
+
+    accounts = await list_sal_accounts()
+    acct = next((a for a in accounts if str(a.get("id") or "") == account_id), None)
+    if acct is None:
+        return _refuse("That email account wasn't found in Sal. Check Sal Settings → Mail and try again.", 404)
+    if acct.get("is_managed_by_sal"):
+        return _refuse(
+            "This inbox is currently managed by Sal. Open Sal Settings → Mail, edit this account, and turn "
+            "\"Sal manages this inbox\" off before adding it to Sellbird — otherwise Sal's automatic inbox "
+            "triage can move prospect replies and bounces out of INBOX and mix outreach into your Daily Brief.",
+            409,
+        )
+    if not acct.get("can_send"):
+        return _refuse(
+            f"Sending isn't enabled yet for {acct.get('email', 'this account')} in Sal. "
+            "Add a Gmail or SMTP/IMAP account in Sal Settings → Mail instead.",
+            409,
+        )
+
+    address = str(acct.get("email") or "").strip().lower()
+    store, secrets = _store(), _secrets()
+    await store.init_db()
+    try:
+        mailbox_id = await connect_sal_mailbox(
+            store, config,
+            account_id=account_id,
+            address=address,
+            display_name=name.strip(),
+            warmup_started_at=warmup.strip(),
+        )
+    except ConnectRefused as e:
+        return _refuse(str(e))
+    await store.log_action(action_type="inbox_connected", agent="you",
+                           details={"inbox": address, "provider": "sal"})
+    ok, detail = await _test(await store.get_mailbox(mailbox_id), config, env, secrets)
+    return {"success": True, "id": mailbox_id, "address": address, "test_ok": ok, "test_detail": detail}
 
 
 @router.post("/api/inboxes/{mailbox_id}/test")

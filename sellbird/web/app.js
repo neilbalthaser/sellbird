@@ -1664,22 +1664,26 @@ async function loadSettings() {
   const provHint = document.getElementById('email-provider-hint');
   if (salCard && standaloneCard) {
     if (prov === 'sal') {
-      if (provHint) provHint.innerHTML = 'Active: <b id="active-provider">sal</b> · handled by Sal\'s Keychain mail bridge';
+      if (provHint) provHint.innerHTML = 'Active: <b id="active-provider">sal</b> · accounts managed in Sal Keychain, assigned in Inboxes';
       const sm = data.sal_mail || {};
+      const connectedCount = Number(sm.connected_inbox_count) || 0;
       let statusBadge = '<span class="email-tag guess">Sal mail bridge offline</span>';
-      if (sm.mode === 'live' && sm.selected_email) {
-        statusBadge = '<span class="email-tag verified">Sending via ' + escHtml(sm.selected_email) + '</span>';
+      if (sm.dry_run) {
+        statusBadge = '<span class="email-tag risky">Demo Dry-Run</span>';
+      } else if (sm.connected && connectedCount > 0) {
+        statusBadge = '<span class="email-tag verified">' + connectedCount + ' ' + (connectedCount === 1 ? 'inbox' : 'inboxes') + ' connected</span>';
       } else if (sm.connected) {
-        statusBadge = '<span class="email-tag risky">Dry-Run (safe mode)</span>';
+        statusBadge = '<span class="email-tag risky">No inboxes added yet</span>';
       }
       salCard.innerHTML =
         '<div class="settings-row">' +
           '<div>' +
             '<h3>Managed by Sal ' + statusBadge + '</h3>' +
-            '<p class="desc">Sellbird sends email and reads replies through your connected Sal mail accounts — no separate Gmail OAuth apps, SMTP passwords, or <code>.env</code> credentials are needed here. ' +
-            'Pick or switch your sending account in Sal\'s top-right header dropdown, or add a dedicated outreach mailbox in <b>Sal Settings → Mail</b> (tip: turn <b>Sal manages this inbox</b> off so Sal\'s inbox triage stays hands-off).</p>' +
+            '<p class="desc">Sellbird sends email and reads replies using accounts from <b>Sal Settings → Mail</b> — no separate Gmail OAuth apps, SMTP passwords, or <code>.env</code> credentials needed here. ' +
+            'To use an account in Sellbird, first turn <b>Sal manages this inbox</b> off for that account in <b>Sal Settings → Mail</b> (so Sal\'s automatic inbox triage won\'t move prospect replies or bounces out of INBOX or mix cold outreach into your Daily Brief), then add one or more accounts under <b>Set up → Inboxes</b>.</p>' +
           '</div>' +
-          '<div class="fields" style="display:flex;align-items:flex-end;justify-content:flex-end">' +
+          '<div class="fields" style="display:flex;flex-direction:column;gap:8px;align-items:flex-end;justify-content:center">' +
+            '<button type="button" class="btn btn-primary btn-sm" onclick="showTab(\'inboxes\')">Open Inboxes</button>' +
             '<button type="button" class="btn btn-ghost btn-sm" id="toggle-standalone-providers" onclick="toggleStandaloneProviders()">Show standalone provider forms</button>' +
           '</div>' +
         '</div>';
@@ -3344,16 +3348,40 @@ async function loadInboxes() {
     return;
   }
   const isSalMail = (data.provider === 'sal');
-  actions.innerHTML = isSalMail
+  const isDryRun = Boolean(data.dry_run);
+  actions.innerHTML = isDryRun
     ? ''
     : '<button class="btn btn-primary" onclick="openAddInbox()">' + icon('plus') + 'Add inbox</button>';
 
   let html = '';
+  if (isDryRun) {
+    html += '<div class="notice wait"><b>Demo Dry-Run mode:</b> Sending is simulated in the LegalTechSkills Demo workspace so no live email can leave your Mac. Switch to <b>HelloPartner.ai</b> in Sal\'s header to connect real Sal mail accounts.</div>';
+  }
   if (data.sending_paused) {
     html += '<div class="notice wait"><b>All sending is paused:</b> ' + escHtml(data.sending_paused) +
       '. Resume it in the Outbox.</div>';
   }
   const list = data.inboxes || [];
+  if (isSalMail && !isDryRun && !list.length) {
+    const salAll = data.sal_accounts || [];
+    const eligibleCount = salAll.filter(a => a.eligible_for_outreach).length;
+    const managedCount = salAll.filter(a => a.is_managed_by_sal).length;
+    html += '<div class="card">' +
+      '<div class="card-title">No sending inboxes added yet</div>' +
+      '<p class="desc">Sellbird sends and reads replies using email accounts set up in <b>Sal Settings → Mail</b>. You can add one inbox or several — each gets its own daily cap, warmup ramp, and campaign assignment.</p>' +
+      '<div class="notice wait" style="margin:12px 0"><b>Before adding an account:</b> Open <b>Sal Settings → Mail</b>, edit the account you want Sellbird to use, and turn <b>Sal manages this inbox</b> off. ' +
+      'Why? When Sal manages an inbox, Sal\'s automatic Zero-Inbox triage moves incoming messages out of INBOX and summarizes them in your Daily Brief — which can hide prospect replies and bounces from Sellbird and mix cold outreach into your personal inbox.</div>' +
+      (eligibleCount > 0
+        ? '<p class="desc" style="margin-bottom:12px"><b>' + eligibleCount + '</b> unmanaged Sal ' + (eligibleCount === 1 ? 'account is' : 'accounts are') + ' ready to add.</p>'
+        : (managedCount > 0
+          ? '<p class="desc" style="margin-bottom:12px">You have <b>' + managedCount + '</b> Sal ' + (managedCount === 1 ? 'account' : 'accounts') + ', all currently managed by Sal. Turn <b>Sal manages this inbox</b> off on a dedicated outreach account in <b>Sal Settings → Mail</b>, then click Add inbox.</p>'
+          : '<p class="desc" style="margin-bottom:12px">Add an email account in <b>Sal Settings → Mail</b> with <b>Sal manages this inbox</b> turned off, then click Add inbox.</p>')) +
+      '<div class="btn-group"><button class="btn btn-primary" onclick="openAddInbox()">' + icon('plus') + 'Add inbox</button></div>' +
+      '</div>';
+    el.innerHTML = html;
+    return;
+  }
+
   const sending = list.filter(i => i.state === 'sending');
   const capToday = sending.reduce((n, i) => n + (Number(i.cold_cap) || 0), 0);
   const sentToday = list.reduce((n, i) => n + (Number(i.cold_sent_today) || 0), 0);
@@ -3366,11 +3394,12 @@ async function loadInboxes() {
   html += '<div class="inbox-list">';
   list.forEach((ib, i) => {
     const letter = (ib.address || '?').charAt(0).toUpperCase();
-    const sub = [ib.name, ib.main ? 'Main mailbox' : (INBOX_KINDS[ib.provider === 'google' ? 'gmail' : ib.provider] || [ib.provider])[0]]
+    const provLabel = ib.provider === 'sal' ? 'Sal Mail' : (INBOX_KINDS[ib.provider === 'google' ? 'gmail' : ib.provider] || [ib.provider])[0];
+    const sub = [ib.name, ib.main ? (isDryRun ? 'Demo Dry-Run' : 'Main mailbox') : provLabel]
       .filter(Boolean).join(' · ');
     html += '<button class="inbox-row" onclick="openInbox(' + i + ')" aria-label="Open ' + escHtml(ib.address || 'main mailbox') + '">' +
       '<span class="inbox-avatar" aria-hidden="true">' + escHtml(letter) + '</span>' +
-      '<span class="inbox-who"><div class="addr">' + escHtml(ib.address || '(main mailbox)') + '</div>' +
+      '<span class="inbox-who"><div class="addr">' + escHtml(ib.address || (isDryRun ? 'Demo mailbox (simulated)' : '(main mailbox)')) + '</div>' +
       '<div class="sub">' + escHtml(sub) + '</div></span>' +
       inboxBadge(ib) + inboxMeter(ib) +
       '<span class="inbox-waiting"><b>' + Number(ib.first_emails_waiting) + '</b>waiting</span>' +
@@ -3378,11 +3407,7 @@ async function loadInboxes() {
   });
   html += '</div>';
 
-  if (isSalMail) {
-    html += '<div class="card"><div class="card-title">Managed by Sal</div>' +
-      '<p class="desc" style="margin:0">Sellbird sends and reads replies through your connected Sal mail accounts. ' +
-      'Choose your active sending account (or Dry-Run) from Sal\'s top-right header dropdown, or add a dedicated outreach account in <b>Sal Settings → Mail</b> with <b>Sal manages this inbox</b> turned off.</p></div>';
-  } else if (!data.several) {
+  if (!isDryRun && !data.several) {
     html += '<div class="card"><div class="card-title">Why add another inbox?</div><div class="inbox-help">' +
       '<div class="inset"><h4>Send more each day</h4><p>Each inbox sends up to ' + Number(data.per_inbox_daily_cap) +
       ' cold emails a day. Two inboxes, twice as many, all under your daily total of ' + Number(data.max_daily_sends) + '.</p></div>' +
@@ -3455,7 +3480,7 @@ function openInbox(i) {
         : connectSetupNotice(kind)) + body.replace(/<div class="notice bad"><b>Not connected.<\/b>[\s\S]*?<\/div>/, '');
     }
     body += '<div class="modal-section"><h4>Settings</h4><p>' + (ib.provider === 'sal'
-      ? 'Managed by Sal\'s mail bridge. Pick your active sending account (or Dry-Run) from Sal\'s top-right header dropdown, and manage accounts in Sal Settings → Mail.'
+      ? 'Demo Dry-Run mailbox — sending is simulated while in the LegalTechSkills Demo workspace.'
       : 'Your main mailbox comes from sellbird.yaml: its address is persona.email, its daily cap is channels.email.per_inbox_daily_cap, and pausing it pauses all sending, in the Outbox.') +
       '</p></div>';
     inboxDialog(inboxDialogHead(escHtml(ib.address || 'Main mailbox'), inboxBadge(ib) + ' Main mailbox') +
@@ -3525,8 +3550,13 @@ async function testInbox(id) {
 // Adding an inbox
 
 let _addKind = 'gmail';
+let _selectedSalAccountId = '';
 
 function openAddInbox(kind) {
+  if (_inboxes && _inboxes.provider === 'sal') {
+    openAddSalInbox();
+    return;
+  }
   if (kind) _addKind = kind;
   const can = (_inboxes && _inboxes.can_connect) || {};
   const picks = Object.keys(INBOX_KINDS).map(k =>
@@ -3567,6 +3597,110 @@ function openAddInbox(kind) {
     '<button class="btn btn-primary" id="add-go" onclick="submitAddInbox()"' + (disabled ? ' disabled' : '') + '>' +
     (_addKind === 'smtp' ? 'Connect' : 'Sign in with ' + (_addKind === 'gmail' ? 'Google' : 'Microsoft')) + '</button></div>');
   updateAddCommand();
+}
+
+function selectSalInboxOption(accountId) {
+  _selectedSalAccountId = accountId || '';
+  document.querySelectorAll('.sal-acct-pick').forEach(el => {
+    const on = el.getAttribute('data-account-id') === _selectedSalAccountId;
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-pressed', String(on));
+  });
+  const btn = document.getElementById('add-sal-go');
+  if (btn) btn.disabled = !_selectedSalAccountId;
+}
+
+function openAddSalInbox() {
+  const accounts = (_inboxes && _inboxes.sal_accounts) || [];
+  const connected = new Set(((_inboxes && _inboxes.inboxes) || []).map(i => (i.address || '').toLowerCase()));
+  const eligible = accounts.filter(a => a.eligible_for_outreach && !connected.has((a.email || '').toLowerCase()));
+  _selectedSalAccountId = eligible.length ? String(eligible[0].id || '') : '';
+
+  let listHtml = '';
+  if (!accounts.length) {
+    listHtml = '<div class="notice wait"><b>No email accounts found in Sal.</b> Open <b>Sal Settings → Mail</b>, add a dedicated outreach email account, and turn <b>Sal manages this inbox</b> off.</div>';
+  } else {
+    listHtml = '<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">';
+    accounts.forEach(a => {
+      const email = String(a.email || '');
+      const label = String(a.label || '');
+      const id = String(a.id || '');
+      const already = connected.has(email.toLowerCase());
+      const managed = Boolean(a.is_managed_by_sal);
+      const canSend = Boolean(a.can_send);
+      const ok = !already && !managed && canSend;
+      const selected = ok && id === _selectedSalAccountId;
+      let reason = '';
+      let badge = '<span class="email-tag verified">Ready</span>';
+      if (already) {
+        badge = '<span class="email-tag guess">Already added</span>';
+      } else if (managed) {
+        badge = '<span class="email-tag risky">Managed by Sal</span>';
+        reason = 'Turn <b>Sal manages this inbox</b> off in <b>Sal Settings → Mail</b> to use this account in Sellbird.';
+      } else if (!canSend) {
+        badge = '<span class="email-tag guess">Read-only</span>';
+        reason = 'Sending isn\'t enabled for this account type in Sal yet. Use a Gmail or SMTP/IMAP account.';
+      }
+      if (ok) {
+        listHtml += '<button type="button" class="provider-pick sal-acct-pick' + (selected ? ' on' : '') + '" data-account-id="' + escHtml(id) + '" aria-pressed="' + selected + '" onclick="selectSalInboxOption(' + jsq(id) + ')" style="text-align:left;width:100%">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>' + escHtml(email) + '</b>' + badge + '</div>' +
+          (label ? '<span>' + escHtml(label) + ' · Unmanaged Sal account</span>' : '<span>Unmanaged Sal account</span>') +
+          '</button>';
+      } else {
+        listHtml += '<div class="inset" style="opacity:0.72">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>' + escHtml(email) + '</b>' + badge + '</div>' +
+          (reason ? '<p class="form-hint" style="margin:4px 0 0">' + reason + '</p>' : '') +
+          '</div>';
+      }
+    });
+    listHtml += '</div>';
+  }
+
+  const whyBox = '<div class="notice wait" style="margin-bottom:14px">' +
+    '<b>Why must "Sal manages this inbox" be turned off?</b> Sal\'s automatic Zero-Inbox triage moves incoming messages out of INBOX and summarizes them in your Daily Brief. ' +
+    'Turning it off for outreach accounts in <b>Sal Settings → Mail</b> ensures Sellbird never misses a prospect reply or bounce and keeps cold outreach separate from your personal inbox.</div>';
+
+  const form = eligible.length
+    ? '<div class="form-row"><div class="form-group"><label class="form-label" for="add-sal-name">Sender name <span class="optional-tag">optional</span></label>' +
+      '<input class="form-input" id="add-sal-name" maxlength="100" placeholder="Your persona name"></div>' +
+      '<div class="form-group"><label class="form-label" for="add-sal-warmup">Warming up since <span class="optional-tag">optional</span></label>' +
+      '<input class="form-input" id="add-sal-warmup" type="date"></div></div>' +
+      '<div class="form-hint" style="margin:-8px 0 8px">Leave the date empty if this inbox has been sending normally for a while.</div>'
+    : '';
+
+  inboxDialog(
+    inboxDialogHead('Add a Sal inbox', 'Choose an unmanaged email account from Sal Settings → Mail. Sellbird manages its daily cap, warmup, and campaign routing.') +
+    '<div class="modal-body"><div id="add-status"></div>' + listHtml + whyBox + form + '</div>' +
+    '<div class="modal-foot">' +
+      '<button class="btn btn-ghost" onclick="closeInboxDialog()">Cancel</button>' +
+      '<button class="btn btn-ghost" onclick="loadInboxes().then(() => openAddSalInbox())">Refresh list</button>' +
+      '<button class="btn btn-primary" id="add-sal-go" onclick="submitAddSalInbox()"' + (eligible.length ? '' : ' disabled') + '>Add inbox</button>' +
+    '</div>'
+  );
+}
+
+async function submitAddSalInbox() {
+  if (!_selectedSalAccountId) return;
+  const btn = document.getElementById('add-sal-go');
+  if (btn) btn.disabled = true;
+  addStatus('', '');
+  const r = await api('/api/inboxes/connect/sal', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      account_id: _selectedSalAccountId,
+      name: (document.getElementById('add-sal-name')?.value || '').trim(),
+      warmup_started: (document.getElementById('add-sal-warmup')?.value || '').trim(),
+    }),
+  });
+  if (r && r.success) {
+    closeInboxDialog();
+    showToast(r.test_ok === false ? ('Added ' + r.address + ': ' + (r.test_detail || 'check connection')) : ('Added ' + r.address), r.test_ok === false ? 'warning' : 'success');
+    loadInboxes();
+  } else {
+    addStatus('bad', escHtml((r && r.message) || 'Could not add that Sal account.'));
+    if (btn) btn.disabled = false;
+  }
 }
 
 function updateAddCommand() {

@@ -44,8 +44,8 @@ from sellbird.state import StateManager, _new_id, _norm
 logger = logging.getLogger("sellbird.mailboxes")
 
 MAIN = ""                       # the main mailbox's id
-PROVIDERS = ("google", "microsoft", "smtp")
-BUILT_IN_CONNECTIONS = ("oauth", "smtp")
+PROVIDERS = ("google", "microsoft", "smtp", "sal")
+BUILT_IN_CONNECTIONS = ("oauth", "smtp", "sal")
 STATES = ("active", "retired")
 # A user's own number never goes past this per inbox: well below Google's and
 # Microsoft's daily sending limits.
@@ -395,6 +395,14 @@ def build_provider(row: dict, *, config, env, secrets: SecretStore) -> MailProvi
         from sellbird.integrations.smtp_mail import SmtpImapProvider
         settings = _smtp_settings(row, secrets.get(smtp_ref(row["id"])) or "")
         return SmtpImapProvider(config, env, identity=identity, smtp=settings)
+    if connection == "sal":
+        from sellbird.integrations.sal_mail import SalMailProvider
+        try:
+            stored = json.loads(row.get("settings_json") or "{}")
+        except ValueError:
+            stored = {}
+        account_id = str((stored if isinstance(stored, dict) else {}).get("sal_account_id") or "").strip()
+        return SalMailProvider(config, env, account_id=account_id, identity=identity)
     from sellbird import extensions
     builder = extensions.registry().mailbox_connections.get(connection)
     if builder is None:
@@ -423,7 +431,8 @@ async def _check_address(store: MailboxStore, config, address: str) -> tuple[str
     addr = _norm(address)
     if "@" not in addr:
         raise ConnectRefused("Enter the inbox's full email address.")
-    if addr == _norm(getattr(config.persona, "email", "") or ""):
+    email_provider = (getattr(config.channels.email, "provider", "") or "").strip().lower()
+    if email_provider != "sal" and addr == _norm(getattr(config.persona, "email", "") or ""):
         raise ConnectRefused("That's already your main mailbox.")
     existing = await store.get_mailbox_by_address(addr)
     if existing and existing.get("state") != "retired":
@@ -481,6 +490,23 @@ async def connect_smtp_mailbox(store: MailboxStore, secrets: SecretStore, config
     return await _insert(store, mailbox_id=mailbox_id, address=addr, provider="smtp",
                          connection="smtp", display_name=display_name, credential_ref=ref,
                          settings=settings.public(), warmup_started_at=warmup)
+
+
+async def connect_sal_mailbox(store: MailboxStore, config, *,
+                              account_id: str, address: str, display_name: str,
+                              warmup_started_at: str) -> str:
+    """Connect an unmanaged Sal MailAccountStore account as a native Sellbird inbox."""
+    check_provider_allows_inboxes(config)
+    clean_id = (account_id or "").strip()
+    if not clean_id:
+        raise ConnectRefused("Choose a Sal mail account to connect.")
+    addr, mailbox_id = await _check_address(store, config, address)
+    warmup = check_warmup_start(warmup_started_at)
+    return await _insert(store, mailbox_id=mailbox_id, address=addr, provider="sal",
+                         connection="sal", display_name=display_name,
+                         credential_ref=f"sal:{clean_id}",
+                         settings={"sal_account_id": clean_id},
+                         warmup_started_at=warmup)
 
 
 # ── One cycle's view of every inbox ──
@@ -604,6 +630,11 @@ class Inboxes:
                 mailbox_id = await self.store.thread_mailbox(campaign_id, item["prospect_id"])
         elif mailbox_id == MAIN and item.get("conversation_id"):
             mailbox_id = await self.store.conversation_mailbox(item["conversation_id"])
+        if mailbox_id == MAIN and MAIN not in self.inboxes:
+            picked = self.pick(campaign_id)
+            if picked is None:
+                return Route("hold", mailbox_id, "no inbox is connected — add an unmanaged Sal account in Set up → Inboxes")
+            mailbox_id = picked.id
         item["mailbox_id"] = mailbox_id
         inbox = self.get(mailbox_id)
         if inbox is None:
@@ -640,7 +671,12 @@ async def load_inboxes(state, config, env, main_provider: MailProvider | None, *
     inboxes: dict[str, Inbox] = {}
     rows = await store.list_mailboxes()
     routed = await store.unsent_off_main()
-    if main_provider is not None:
+    # When channels.email.provider == "sal" (live workspace), inboxes are
+    # explicitly added from Sal's Mail accounts — never synthesize a blank MAIN row.
+    email_provider = (getattr(email_cfg, "provider", "") or "").strip().lower()
+    from sellbird.integrations.sal_mail import is_sal_dry_run
+    include_main = main_provider is not None and (email_provider != "sal" or is_sal_dry_run())
+    if include_main:
         persona = identity_from_config(config)
         if rows or routed:
             # One inbox among several: the per-inbox cap under the main

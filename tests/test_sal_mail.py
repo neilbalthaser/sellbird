@@ -26,11 +26,13 @@ async def test_sal_mail_provider_send_replies_and_test(tmp_path):
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers.get("Authorization") == "Bearer sal-mail-tok"
         if request.url.path == "/v1/mail/test":
+            assert request.url.params.get("account_id") == "acc-uuid-1"
             return httpx.Response(200, json={"ok": True, "detail": "Connected via Sal (matt@firm.com)"})
         if request.url.path == "/v1/mail/send":
             sent_payloads.append(json.loads(request.content.decode("utf-8")))
             return httpx.Response(200, json={"ok": True, "message_id": "gmail-123", "thread_ref": "thr-456"})
         if request.url.path == "/v1/mail/replies":
+            assert request.url.params.get("account_id") == "acc-uuid-1"
             return httpx.Response(
                 200,
                 json={
@@ -77,7 +79,9 @@ async def test_sal_mail_provider_send_replies_and_test(tmp_path):
     )
     assert isinstance(get_mail_provider(cfg, {}), SalMailProvider)
 
-    provider = SalMailProvider(cfg, {}, endpoint_path=cfg_path, transport=httpx.MockTransport(handler))
+    provider = SalMailProvider(
+        cfg, {}, account_id="acc-uuid-1", endpoint_path=cfg_path, transport=httpx.MockTransport(handler)
+    )
     assert provider.is_configured() is True
 
     ok, detail = await provider.test_connection()
@@ -88,6 +92,7 @@ async def test_sal_mail_provider_send_replies_and_test(tmp_path):
     assert res.ok is True
     assert res.message_id == "gmail-123"
     assert res.thread_ref == "thr-456"
+    assert sent_payloads[0]["account_id"] == "acc-uuid-1"
     assert sent_payloads[0]["to_email"] == "partner@lawfirm.com"
 
     replies = await provider.get_replies(limit=10)
@@ -108,11 +113,55 @@ async def test_setup_status_skips_env_requirement_when_sal_managed(monkeypatch, 
     monkeypatch.setattr(dashboard, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(dashboard, "_resolve_config_file", lambda: cfg_path)
     monkeypatch.setattr(dashboard, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(dashboard, "DB_PATH", tmp_path / "sellbird.db")
+    monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
 
     status = await dashboard.get_setup_status()
     by_id = {c["id"]: c for c in status["checks"]}
     assert by_id["env_file"]["done"] is True
     assert "Sal" in by_id["env_file"]["help"]
+    # Without any Sal inbox added in Inboxes, Connect your email stays unchecked
+    assert by_id["email_provider"]["done"] is False
+
+
+@pytest.mark.asyncio
+async def test_multi_inbox_sal_connect_and_managed_refusal(monkeypatch, tmp_path):
+    from sellbird import inbox_routes
+    from sellbird.mailboxes import MAIN, MailboxStore, connect_sal_mailbox, load_inboxes
+
+    monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
+    cfg = SellbirdConfig(
+        persona={"name": "Neil", "company": "HelloPartner.ai", "role": "Founder", "email": "", "linkedin": "", "tone": "direct"},
+        product={"name": "Sal", "description": "Local AI", "pricing": "$0", "key_benefits": ["Local"], "objection_responses": {}},
+        icp={"industries": ["Legal"], "company_size": "10-100", "titles": ["Partner"], "geography": ["US"]},
+        channels={"email": {"provider": "sal"}},
+    )
+    store = MailboxStore(db_path=str(tmp_path / "sellbird.db"))
+    await store.init_db()
+
+    # Live Sal workspace starts with 0 inboxes (no synthetic blank MAIN row)
+    empty = await load_inboxes(store, cfg, {}, SalMailProvider(cfg, {}))
+    assert list(empty.inboxes.keys()) == []
+
+    # Connect two separate Sal accounts
+    id1 = await connect_sal_mailbox(store, cfg, account_id="sal-1", address="sales1@tryhp.com", display_name="Neil", warmup_started_at="")
+    id2 = await connect_sal_mailbox(store, cfg, account_id="sal-2", address="sales2@tryhp.com", display_name="Neil", warmup_started_at="")
+    loaded = await load_inboxes(store, cfg, {}, SalMailProvider(cfg, {}))
+    assert MAIN not in loaded.inboxes
+    assert set(loaded.inboxes.keys()) == {id1, id2}
+    assert loaded.several is True
+
+    # Route rejects managed Sal accounts via _connect_sal
+    fake_accounts = [
+        {"id": "sal-managed", "email": "me@hellopartner.ai", "is_managed_by_sal": True, "can_send": True, "eligible_for_outreach": False},
+    ]
+    async def fake_list_sal_accounts(**kwargs):
+        return fake_accounts
+
+    monkeypatch.setattr("sellbird.integrations.sal_mail.list_sal_accounts", fake_list_sal_accounts)
+    resp = await inbox_routes._connect_sal({"account_id": "sal-managed"}, cfg, {})
+    assert resp.status_code == 409
+    assert "Sal manages this inbox" in resp.body.decode("utf-8")
 
 
 @pytest.mark.asyncio

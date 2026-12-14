@@ -311,13 +311,29 @@ async def get_setup_status():
         provider_done = _has("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD")
         provider_help = "Enter your SMTP host, username, and password in Sending and keys."
     elif provider == "sal":
+        from sellbird.integrations.sal_mail import is_sal_dry_run
+        from sellbird.mailboxes import MailboxStore
         from sellbird.sal_runtime import SalRuntimeError, load_endpoint
         try:
             load_endpoint()
-            provider_done = True
+            sal_reachable = True
         except SalRuntimeError:
+            sal_reachable = False
+        if not sal_reachable:
             provider_done = False
-        provider_help = "Pick a connected Sal mail account in the Sellbird header (or keep Dry-Run for demo mode)."
+            provider_help = "Sal's local mail bridge isn't reachable. Reopen Sellbird inside Sal."
+        elif is_sal_dry_run():
+            provider_done = True
+            provider_help = "Demo Dry-Run mode active (simulated sending)."
+        else:
+            mb_store = MailboxStore(db_path=str(DB_PATH))
+            await mb_store.init_db()
+            sal_rows = [r for r in await mb_store.list_mailboxes() if r.get("connection") == "sal"]
+            provider_done = len(sal_rows) > 0
+            provider_help = (
+                "Open Set up → Inboxes and click Add inbox to pick an unmanaged Sal email account "
+                "(turn 'Sal manages this inbox' off in Sal Settings → Mail first)."
+            )
     else:
         instantly_key = env_vars.get("INSTANTLY_API_KEY", "") or os.getenv("INSTANTLY_API_KEY", "")
         provider_done = bool(instantly_key) and instantly_key != "your_instantly_api_key_here"
@@ -640,35 +656,35 @@ def _current_brain_provider() -> str:
 
 
 async def _sal_mail_status() -> dict:
-    """Query Sal's loopback mail bridge for active account / Dry-Run status (best-effort)."""
+    """Query Sal's loopback mail bridge and Sellbird's connected Sal inboxes (best-effort)."""
+    from sellbird.integrations.sal_mail import is_sal_dry_run, list_sal_accounts
+    from sellbird.mailboxes import MailboxStore
     from sellbird.sal_runtime import SalRuntimeError, load_endpoint
-    try:
-        ep = load_endpoint()
-    except SalRuntimeError:
-        return {"connected": False, "mode": "disconnected", "account_count": 0}
-    try:
-        import httpx
-        async with httpx.AsyncClient(base_url=ep.base_url, timeout=2.0) as client:
-            resp = await client.get(
-                "/v1/mail/accounts",
-                headers={"Authorization": f"Bearer {ep.token}"},
-            )
-        if resp.status_code != 200:
-            return {"connected": False, "mode": "disconnected", "account_count": 0}
-        payload = resp.json() if resp.content else {}
-    except Exception:
-        return {"connected": False, "mode": "disconnected", "account_count": 0}
 
-    accounts = payload.get("accounts") or []
-    selected = payload.get("selected_account") or {}
-    selected_email = str(selected.get("email") or "").strip()
+    try:
+        load_endpoint()
+    except SalRuntimeError:
+        return {
+            "connected": False,
+            "dry_run": is_sal_dry_run(),
+            "connected_inbox_count": 0,
+            "eligible_account_count": 0,
+            "total_account_count": 0,
+        }
+
+    accounts = await list_sal_accounts()
+    eligible = [a for a in accounts if a.get("eligible_for_outreach")]
+    mb_store = MailboxStore(db_path=str(DB_PATH))
+    await mb_store.init_db()
+    sal_rows = [r for r in await mb_store.list_mailboxes() if r.get("connection") == "sal"]
+
     return {
         "connected": True,
-        "mode": "live" if selected_email else "dry_run",
-        "selected_email": selected_email,
-        "selected_label": str(selected.get("label") or "").strip(),
-        "can_send": bool(selected.get("can_send", False)) if selected_email else False,
-        "account_count": len(accounts),
+        "dry_run": is_sal_dry_run(),
+        "connected_inbox_count": len(sal_rows),
+        "connected_addresses": [r.get("address", "") for r in sal_rows],
+        "eligible_account_count": len(eligible),
+        "total_account_count": len(accounts),
     }
 
 

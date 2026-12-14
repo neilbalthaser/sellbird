@@ -8,12 +8,15 @@ credentials never leave Sal's process.
 from __future__ import annotations
 
 from collections.abc import Sequence
+import os
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 
 from sellbird.integrations.mail_provider import (
     InboundMessage,
+    MailIdentity,
     MailProvider,
     SendResult,
     identity_from_config,
@@ -22,8 +25,39 @@ from sellbird.integrations.mail_provider import (
 from sellbird.sal_runtime import SalRuntimeError, load_endpoint
 
 
+def is_sal_dry_run() -> bool:
+    """True when Sal launched this Sellbird workspace in Demo Dry-Run mode."""
+    return os.environ.get("SAL_MAIL_DRY_RUN", "").strip() == "1"
+
+
+async def list_sal_accounts(
+    *,
+    endpoint_path: Path | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> list[dict]:
+    """Return all configured Sal mail accounts from Sal's loopback bridge."""
+    try:
+        ep = load_endpoint(endpoint_path)
+    except SalRuntimeError:
+        return []
+    extra = {"transport": transport} if transport is not None else {}
+    try:
+        async with httpx.AsyncClient(base_url=ep.base_url, timeout=3.0, **extra) as client:
+            resp = await client.get(
+                "/v1/mail/accounts",
+                headers={"Authorization": f"Bearer {ep.token}"},
+            )
+        if resp.status_code != 200:
+            return []
+        data = resp.json() if resp.content else {}
+        accounts = data.get("accounts") or []
+        return [a for a in accounts if isinstance(a, dict)]
+    except (httpx.TransportError, OSError, ValueError):
+        return []
+
+
 class SalMailProvider(MailProvider):
-    """MailProvider backed by Sal's connected MailAccountStore accounts."""
+    """MailProvider backed by a specific Sal MailAccountStore account."""
 
     name = "sal"
     carries_headers = True
@@ -33,14 +67,17 @@ class SalMailProvider(MailProvider):
         config,
         env=None,
         *,
+        account_id: str = "",
+        identity: MailIdentity | None = None,
         endpoint_path: Path | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
         self.config = config
         self.env = env or {}
+        self.account_id = (account_id or "").strip()
         self._endpoint_path = endpoint_path
         self._transport = transport
-        self._identity = identity_from_config(config)
+        self._identity = identity if identity is not None else identity_from_config(config)
 
     def _http(self, base_url: str, timeout: float = 30.0) -> httpx.AsyncClient:
         extra = {"transport": self._transport} if self._transport is not None else {}
@@ -49,11 +86,17 @@ class SalMailProvider(MailProvider):
     def is_configured(self) -> bool:
         try:
             load_endpoint(self._endpoint_path)
-            return True
         except SalRuntimeError:
             return False
+        if is_sal_dry_run():
+            return True
+        return bool(self.account_id)
 
     async def test_connection(self) -> tuple[bool, str]:
+        if is_sal_dry_run():
+            return True, "Demo Dry-Run mode — no live email is sent."
+        if not self.account_id:
+            return False, "No Sal mail account linked. Connect an unmanaged Sal account under Set up → Inboxes."
         try:
             ep = load_endpoint(self._endpoint_path)
         except SalRuntimeError as exc:
@@ -61,7 +104,7 @@ class SalMailProvider(MailProvider):
         try:
             async with self._http(ep.base_url, timeout=15.0) as client:
                 resp = await client.get(
-                    "/v1/mail/test",
+                    f"/v1/mail/test?account_id={quote(self.account_id, safe='')}",
                     headers={"Authorization": f"Bearer {ep.token}"},
                 )
         except (httpx.TransportError, OSError) as exc:
@@ -81,12 +124,17 @@ class SalMailProvider(MailProvider):
         in_reply_to: str = "",
         headers: Sequence[tuple[str, str]] = (),
     ) -> SendResult:
+        if is_sal_dry_run():
+            return SendResult(ok=False, error="Demo Dry-Run mode — live sending is disabled.")
+        if not self.account_id:
+            return SendResult(ok=False, error="No Sal mail account linked to this inbox.")
         try:
             ep = load_endpoint(self._endpoint_path)
         except SalRuntimeError as exc:
             return SendResult(ok=False, error=str(exc))
 
         payload = {
+            "account_id": self.account_id,
             "to_email": to_email,
             "subject": subject,
             "body": body,
@@ -133,6 +181,8 @@ class SalMailProvider(MailProvider):
         )
 
     async def get_replies(self, limit: int = 50) -> list[InboundMessage]:
+        if is_sal_dry_run() or not self.account_id:
+            return []
         try:
             ep = load_endpoint(self._endpoint_path)
         except SalRuntimeError:
@@ -141,7 +191,7 @@ class SalMailProvider(MailProvider):
         try:
             async with self._http(ep.base_url, timeout=30.0) as client:
                 resp = await client.get(
-                    f"/v1/mail/replies?limit={int(limit)}",
+                    f"/v1/mail/replies?account_id={quote(self.account_id, safe='')}&limit={int(limit)}",
                     headers={"Authorization": f"Bearer {ep.token}"},
                 )
         except (httpx.TransportError, OSError):
