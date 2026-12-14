@@ -116,6 +116,7 @@ async def list_inboxes():
         "inboxes": out,
         "several": inboxes.several,
         "native": native,
+        "provider": (email.provider or "").strip().lower(),
         "max_daily_sends": email.max_daily_sends,
         "per_inbox_daily_cap": getattr(email, "per_inbox_daily_cap", 30),
         "pools": {cid: sorted(MAIN_PATH if m == MAIN else m for m in ids)

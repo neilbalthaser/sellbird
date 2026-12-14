@@ -1656,6 +1656,41 @@ async function loadSettings() {
   const provEl = document.getElementById('active-provider');
   if (provEl) provEl.textContent = prov;
 
+  // When running inside Sal (`channels.email.provider: sal`), replace the
+  // standalone provider credential forms with a clean Sal-managed card while
+  // keeping the forms collapsible for power users who switch providers.
+  const salCard = document.getElementById('sal-mail-card');
+  const standaloneCard = document.getElementById('standalone-email-card');
+  const provHint = document.getElementById('email-provider-hint');
+  if (salCard && standaloneCard) {
+    if (prov === 'sal') {
+      if (provHint) provHint.innerHTML = 'Active: <b id="active-provider">sal</b> · handled by Sal\'s Keychain mail bridge';
+      const sm = data.sal_mail || {};
+      let statusBadge = '<span class="email-tag guess">Sal mail bridge offline</span>';
+      if (sm.mode === 'live' && sm.selected_email) {
+        statusBadge = '<span class="email-tag verified">Sending via ' + escHtml(sm.selected_email) + '</span>';
+      } else if (sm.connected) {
+        statusBadge = '<span class="email-tag risky">Dry-Run (safe mode)</span>';
+      }
+      salCard.innerHTML =
+        '<div class="settings-row">' +
+          '<div>' +
+            '<h3>Managed by Sal ' + statusBadge + '</h3>' +
+            '<p class="desc">Sellbird sends email and reads replies through your connected Sal mail accounts — no separate Gmail OAuth apps, SMTP passwords, or <code>.env</code> credentials are needed here. ' +
+            'Pick or switch your sending account in Sal\'s top-right header dropdown, or add a dedicated outreach mailbox in <b>Sal Settings → Mail</b> (tip: turn <b>Sal manages this inbox</b> off so Sal\'s inbox triage stays hands-off).</p>' +
+          '</div>' +
+          '<div class="fields" style="display:flex;align-items:flex-end;justify-content:flex-end">' +
+            '<button type="button" class="btn btn-ghost btn-sm" id="toggle-standalone-providers" onclick="toggleStandaloneProviders()">Show standalone provider forms</button>' +
+          '</div>' +
+        '</div>';
+      salCard.style.display = '';
+      standaloneCard.style.display = 'none';
+    } else {
+      salCard.style.display = 'none';
+      standaloneCard.style.display = '';
+    }
+  }
+
   // Secret fields never echo a value — show a "saved" placeholder instead.
   const savedPh = (id, isSet, base) => {
     const el = document.getElementById(id);
@@ -1714,6 +1749,15 @@ async function loadSettings() {
   tag('reoon-status', data.reoon_api_key_set, 'set');
   tag('zerobounce-status', data.zerobounce_api_key_set, 'set');
   tag('hunter-status', data.hunter_api_key_set, 'set');
+}
+
+function toggleStandaloneProviders() {
+  const card = document.getElementById('standalone-email-card');
+  const btn = document.getElementById('toggle-standalone-providers');
+  if (!card || !btn) return;
+  const hidden = card.style.display === 'none';
+  card.style.display = hidden ? '' : 'none';
+  btn.textContent = hidden ? 'Hide standalone provider forms' : 'Show standalone provider forms';
 }
 
 function saveGmail() {
@@ -3299,8 +3343,10 @@ async function loadInboxes() {
       'Set channels.email.provider in sellbird.yaml to one of those to use it.');
     return;
   }
-  actions.innerHTML = '<button class="btn btn-primary" onclick="openAddInbox()">' + icon('plus') +
-    'Add inbox</button>';
+  const isSalMail = (data.provider === 'sal');
+  actions.innerHTML = isSalMail
+    ? ''
+    : '<button class="btn btn-primary" onclick="openAddInbox()">' + icon('plus') + 'Add inbox</button>';
 
   let html = '';
   if (data.sending_paused) {
@@ -3332,7 +3378,11 @@ async function loadInboxes() {
   });
   html += '</div>';
 
-  if (!data.several) {
+  if (isSalMail) {
+    html += '<div class="card"><div class="card-title">Managed by Sal</div>' +
+      '<p class="desc" style="margin:0">Sellbird sends and reads replies through your connected Sal mail accounts. ' +
+      'Choose your active sending account (or Dry-Run) from Sal\'s top-right header dropdown, or add a dedicated outreach account in <b>Sal Settings → Mail</b> with <b>Sal manages this inbox</b> turned off.</p></div>';
+  } else if (!data.several) {
     html += '<div class="card"><div class="card-title">Why add another inbox?</div><div class="inbox-help">' +
       '<div class="inset"><h4>Send more each day</h4><p>Each inbox sends up to ' + Number(data.per_inbox_daily_cap) +
       ' cold emails a day. Two inboxes, twice as many, all under your daily total of ' + Number(data.max_daily_sends) + '.</p></div>' +
@@ -3404,9 +3454,10 @@ function openInbox(i) {
           (kind === 'gmail' ? 'Google' : 'Microsoft') + '</button><div style="height:16px"></div>'
         : connectSetupNotice(kind)) + body.replace(/<div class="notice bad"><b>Not connected.<\/b>[\s\S]*?<\/div>/, '');
     }
-    body += '<div class="modal-section"><h4>Settings</h4><p>Your main mailbox comes from sellbird.yaml: ' +
-      'its address is persona.email, its daily cap is channels.email.per_inbox_daily_cap, and pausing it pauses ' +
-      'all sending, in the Outbox.</p></div>';
+    body += '<div class="modal-section"><h4>Settings</h4><p>' + (ib.provider === 'sal'
+      ? 'Managed by Sal\'s mail bridge. Pick your active sending account (or Dry-Run) from Sal\'s top-right header dropdown, and manage accounts in Sal Settings → Mail.'
+      : 'Your main mailbox comes from sellbird.yaml: its address is persona.email, its daily cap is channels.email.per_inbox_daily_cap, and pausing it pauses all sending, in the Outbox.') +
+      '</p></div>';
     inboxDialog(inboxDialogHead(escHtml(ib.address || 'Main mailbox'), inboxBadge(ib) + ' Main mailbox') +
       '<div class="modal-body">' + body + '</div>');
     return;

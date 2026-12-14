@@ -94,3 +94,46 @@ async def test_sal_mail_provider_send_replies_and_test(tmp_path):
     assert len(replies) == 1
     assert replies[0].from_email == "partner@lawfirm.com"
     assert replies[0].provider_id == "sal-imap:acc1:42"
+
+
+@pytest.mark.asyncio
+async def test_setup_status_skips_env_requirement_when_sal_managed(monkeypatch, tmp_path):
+    from sellbird import dashboard
+
+    cfg_path = tmp_path / "sellbird.local.yaml"
+    cfg_path.write_text(
+        "brain:\n  provider: sal\nchannels:\n  email:\n    provider: sal\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(dashboard, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(dashboard, "_resolve_config_file", lambda: cfg_path)
+    monkeypatch.setattr(dashboard, "PROJECT_ROOT", tmp_path)
+
+    status = await dashboard.get_setup_status()
+    by_id = {c["id"]: c for c in status["checks"]}
+    assert by_id["env_file"]["done"] is True
+    assert "Sal" in by_id["env_file"]["help"]
+
+
+@pytest.mark.asyncio
+async def test_get_settings_includes_sal_mail_status(monkeypatch, tmp_path):
+    from sellbird import dashboard
+
+    cfg_path = tmp_path / "sellbird.local.yaml"
+    cfg_path.write_text(
+        "brain:\n  provider: sal\nchannels:\n  email:\n    provider: sal\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(dashboard, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(dashboard, "_resolve_config_file", lambda: cfg_path)
+    monkeypatch.setattr(dashboard, "PROJECT_ROOT", tmp_path)
+
+    async def fake_sal_mail():
+        return {"connected": True, "mode": "dry_run", "selected_email": "", "account_count": 2}
+
+    monkeypatch.setattr(dashboard, "_sal_mail_status", fake_sal_mail)
+    data = await dashboard.get_settings()
+    assert data["provider"] == "sal"
+    assert data["sal_mail"]["mode"] == "dry_run"
+    assert data["sal_mail"]["account_count"] == 2
+

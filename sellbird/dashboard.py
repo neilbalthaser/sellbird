@@ -276,18 +276,23 @@ async def get_setup_status():
         "help": "Run: python3 -m venv .venv && source .venv/bin/activate && pip install -e .",
     })
 
-    # 2. Env file
+    # 2. Env file (not required when Sal handles both local inference and email)
     env_vars = _read_env_file()
-    env_exists = ENV_FILE.exists() and bool(env_vars)
+    provider = _current_provider()
+    sal_managed = (provider == "sal" and _current_brain_provider() == "sal")
+    env_exists = sal_managed or (ENV_FILE.exists() and bool(env_vars))
     checks.append({
         "id": "env_file", "label": "Add your keys",
         "done": env_exists,
         "required": True,
-        "help": "Your email and address-checking keys stay on this computer. Add them in Sending and keys.",
+        "help": (
+            "Handled by Sal (local AI + Sal Mail). Only optional verification keys use .env."
+            if sal_managed else
+            "Your email and address-checking keys stay on this computer. Add them in Sending and keys."
+        ),
     })
 
     # 3. Email provider configured (matches channels.email.provider)
-    provider = _current_provider()
 
     def _has(*keys):
         return all((env_vars.get(k, "") or os.getenv(k, "")).strip() for k in keys)
@@ -625,6 +630,48 @@ def _current_provider() -> str:
         return "instantly"
 
 
+def _current_brain_provider() -> str:
+    """Read brain.provider from the active config (best-effort)."""
+    try:
+        cfg = yaml.safe_load(read_user_text(_resolve_config_file())) or {}
+        return ((cfg.get("brain") or {}).get("provider") or "claude").strip().lower()
+    except Exception:
+        return "claude"
+
+
+async def _sal_mail_status() -> dict:
+    """Query Sal's loopback mail bridge for active account / Dry-Run status (best-effort)."""
+    from sellbird.sal_runtime import SalRuntimeError, load_endpoint
+    try:
+        ep = load_endpoint()
+    except SalRuntimeError:
+        return {"connected": False, "mode": "disconnected", "account_count": 0}
+    try:
+        import httpx
+        async with httpx.AsyncClient(base_url=ep.base_url, timeout=2.0) as client:
+            resp = await client.get(
+                "/v1/mail/accounts",
+                headers={"Authorization": f"Bearer {ep.token}"},
+            )
+        if resp.status_code != 200:
+            return {"connected": False, "mode": "disconnected", "account_count": 0}
+        payload = resp.json() if resp.content else {}
+    except Exception:
+        return {"connected": False, "mode": "disconnected", "account_count": 0}
+
+    accounts = payload.get("accounts") or []
+    selected = payload.get("selected_account") or {}
+    selected_email = str(selected.get("email") or "").strip()
+    return {
+        "connected": True,
+        "mode": "live" if selected_email else "dry_run",
+        "selected_email": selected_email,
+        "selected_label": str(selected.get("label") or "").strip(),
+        "can_send": bool(selected.get("can_send", False)) if selected_email else False,
+        "account_count": len(accounts),
+    }
+
+
 @app.get("/api/settings")
 async def get_settings():
     """Get current settings — presence flags only for secrets, never raw values."""
@@ -648,8 +695,12 @@ async def get_settings():
     # Gmail is authorized once sellbird gmail auth has stored a token file.
     gmail_token = (PROJECT_ROOT / "data" / "gmail_token.json").is_file()
 
+    provider = _current_provider()
+    sal_mail = await _sal_mail_status() if provider == "sal" else None
+
     return {
-        "provider": _current_provider(),
+        "provider": provider,
+        "sal_mail": sal_mail,
         # Non-secret values echo back so fields repopulate; secrets are
         # presence-only so keys never leave the box.
         "instantly_api_key_set": is_set("INSTANTLY_API_KEY"),

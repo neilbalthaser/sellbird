@@ -490,8 +490,9 @@
   <div class="subhead">Sending</div>
   <div id="sending-mode-card"></div>
 
-  <div class="subhead">Email provider <span class="hint">Active: <b id="active-provider">…</b>. Set <code>channels.email.provider</code> in <code>sellbird.yaml</code> to gmail, microsoft, smtp or instantly</span></div>
-  <div class="card">
+  <div class="subhead">Email provider <span id="email-provider-hint" class="hint">Active: <b id="active-provider">…</b>. Set <code>channels.email.provider</code> in <code>sellbird.yaml</code> to gmail, microsoft, smtp or instantly</span></div>
+  <div id="sal-mail-card" class="card" style="display:none"></div>
+  <div id="standalone-email-card" class="card">
     <div class="settings-row">
       <div>
         <h3>Gmail / Google Workspace <span class="tag accent">Recommended</span> <span id="gmail-status" class="email-tag"></span></h3>
