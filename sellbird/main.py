@@ -596,7 +596,8 @@ def _start_parent_watchdog():
                 os.kill(parent_pid, 0)
             except OSError:
                 os.kill(os.getpid(), signal.SIGTERM)
-                return
+                _time.sleep(10.0)
+                os._exit(0)
 
     threading.Thread(target=_watch, name="sal-parent-watchdog", daemon=True).start()
 

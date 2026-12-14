@@ -21,8 +21,9 @@ def _iso(delta_hours: float = 0.0) -> str:
 
 
 async def seed(db_path: Path):
-    if db_path.exists():
-        db_path.unlink()
+    for p in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+        if p.exists():
+            p.unlink()
 
     state = StateManager(db_path=str(db_path))
     await state.init_db()
@@ -226,7 +227,7 @@ async def seed(db_path: Path):
                 "Saw Hartwell & Reyes added four trial attorneys and is hiring an Intake & Referral Coordinator "
                 "on top of Filevine and LeadDocket.\n\n"
                 "We've been helping Filevine firms replace per-seat outreach and cloud AI subscriptions with a "
-                "local workflow that runs right on their Macs — zero extra seat fees and no data leaving the firm.\n\n"
+                "local workflow that runs right on their Macs, with zero extra seat fees and no data leaving the firm.\n\n"
                 "Open to a 15-minute stack audit to see which recurring tools you could drop?\n\n"
                 "Matt\nLegalTechSkills"
             ),
@@ -240,7 +241,7 @@ async def seed(db_path: Path):
                 "Hi Rachel,\n\n"
                 "Loved your point on the bar panel about keeping client intake context out of public cloud LLMs.\n\n"
                 "We built a local-first outreach and ops setup on Sal that runs completely on Apple Silicon "
-                "alongside Filevine — partners approve every draft, and nothing touches a third-party model API.\n\n"
+                "alongside Filevine. Partners approve every draft, and nothing touches a third-party model API.\n\n"
                 "Would a quick 15-minute look at how other 30-person firms are running it be useful?\n\n"
                 "Matt\nLegalTechSkills"
             ),
@@ -266,7 +267,7 @@ async def seed(db_path: Path):
             "Re: Filevine ops at Alder & Vance",
             (
                 "Hi Claire,\n\n"
-                "Saw you're hiring a Legal Operations Manager for the Bellevue expansion — congrats on the new office.\n\n"
+                "Saw you're hiring a Legal Operations Manager for the Bellevue expansion. Congrats on the new office.\n\n"
                 "If scaling referral outreach without adding another batch of cloud SaaS seats is on the list, "
                 "I'd be glad to walk you through a 15-minute local stack audit.\n\n"
                 "Matt\nLegalTechSkills"
@@ -286,7 +287,7 @@ async def seed(db_path: Path):
             campaign_id=cid,
             step=1,
             kind="sequence",
-            provider="gmail",
+            provider="sal",
         )
 
     # Recently sent items (for realistic Numbers / Funnel / Activity)
@@ -306,7 +307,7 @@ async def seed(db_path: Path):
             campaign_id=cid,
             step=1,
             kind="sequence",
-            provider="gmail",
+            provider="sal",
         )
         if item_id:
             async with state._connect() as db:
@@ -429,7 +430,7 @@ async def seed(db_path: Path):
 
 
 if __name__ == "__main__":
-    root = Path(__file__).resolve().parent.parent
-    data_dir = root / "data"
+    from sellbird.paths import PROJECT_ROOT
+    data_dir = PROJECT_ROOT / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     asyncio.run(seed(data_dir / "sellbird.db"))

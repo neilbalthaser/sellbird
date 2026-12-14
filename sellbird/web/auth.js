@@ -54,8 +54,8 @@ function redeemSignInCode(code) {
     mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin',
   }).then(r => r.ok ? r.json() : null).then(d => {
     if (d && d.token) setAuthToken(d.token);
-    else signInFailed = true;
-  }).catch(() => {}).finally(() => { _pendingSignIn = null; });
+    else { clearAuthToken(); signInFailed = true; }
+  }).catch(() => { clearAuthToken(); signInFailed = true; }).finally(() => { _pendingSignIn = null; });
 }
 
 function authToken() {

@@ -377,6 +377,7 @@ function actionText(a) {
       : 'Sent email ' + escHtml(String(d.step || 1)) + ' to ' + who;
     case 'reply': return 'Answered ' + who + intent;
     case 'reply_queued': return 'Drafted a reply to ' + who + intent;
+    case 'outbox_drafted': return 'Drafted an email to ' + who;
     case 'opt_out': return who + ' opted out' + (d.why ? ' · ' + escHtml(d.why) : '');
     case 'opt_out_undone': return 'You undid ' + (who || 'a contact') + '’s opt-out';
     case 'reply_after_opt_out': return who + ' wrote again after opting out · no reply sent';
@@ -1153,6 +1154,7 @@ async function connectTrulyInbox() {
     input.value = '';
     showToast(data.message || 'TrulyInbox connected', 'success');
     loadSetupStatus();
+    if (document.getElementById('setup-body')) loadSetup();
   } else {
     showToast((data && data.message) || 'Could not connect TrulyInbox', 'error');
   }
@@ -1160,7 +1162,13 @@ async function connectTrulyInbox() {
 
 async function useOtherWarmup() {
   const data = await api('/api/trulyinbox/other', {method: 'POST'});
-  if (data && data.success) loadSetupStatus();
+  if (data && data.success) {
+    showToast('Warmup step marked complete', 'success');
+    loadSetupStatus();
+    if (document.getElementById('setup-body')) loadSetup();
+  } else {
+    showToast((data && data.message) || 'Could not update warmup setting', 'error');
+  }
 }
 
 // ── Signals: Sellbird proposes, you confirm ──
@@ -3354,7 +3362,7 @@ async function loadInboxes() {
 
   let html = '';
   if (isDryRun) {
-    html += '<div class="notice wait"><b>Demo Dry-Run mode:</b> Sending is simulated in the LegalTechSkills Demo workspace so no live email can leave your Mac. Switch to <b>HelloPartner.ai</b> in Sal\'s header to connect real Sal mail accounts.</div>';
+    html += '<div class="notice wait"><b>Demo Dry-Run mode:</b> Sending is simulated in the Demo workspace so no live email can leave your Mac. Switch to your live workspace in Sal\'s header to connect real Sal mail accounts.</div>';
   }
   if (data.sending_paused) {
     html += '<div class="notice wait"><b>All sending is paused:</b> ' + escHtml(data.sending_paused) +
@@ -3478,7 +3486,7 @@ function openInbox(i) {
         : connectSetupNotice(kind)) + body.replace(/<div class="notice bad"><b>Not connected.<\/b>[\s\S]*?<\/div>/, '');
     }
     body += '<div class="modal-section"><h4>Settings</h4><p>' + (ib.provider === 'sal'
-      ? 'Demo Dry-Run mailbox — sending is simulated while in the LegalTechSkills Demo workspace.'
+      ? 'Demo Dry-Run mailbox — sending is simulated while in the Demo workspace.'
       : 'Your main mailbox comes from sellbird.yaml: its address is persona.email, its daily cap is channels.email.per_inbox_daily_cap, and pausing it pauses all sending, in the Outbox.') +
       '</p></div>';
     inboxDialog(inboxDialogHead(escHtml(ib.address || 'Main mailbox'), inboxBadge(ib) + ' Main mailbox') +
@@ -3501,7 +3509,7 @@ function openInbox(i) {
 
   const pauseBtn = ib.paused_reason
     ? '<button class="btn btn-primary" onclick="inboxAction(' + id + ',\'resume\')">Resume sending</button>'
-    : '<button class="btn btn-secondary" onclick="inboxAction(' + id + ',\'pause\')"' + (ib.state === 'not_connected' ? ' disabled' : '') + '>Pause</button>';
+    : '<button class="btn btn-secondary" onclick="inboxAction(' + id + ',\'pause\')">Pause</button>';
   inboxDialog(inboxDialogHead(escHtml(ib.address), inboxBadge(ib) + ' ' + escHtml(ib.name || '')) +
     '<div class="modal-body">' + body + '</div>' +
     '<div class="modal-foot"><button class="btn btn-ghost" onclick="testInbox(' + id + ')">Check connection</button>' + pauseBtn + '</div>');

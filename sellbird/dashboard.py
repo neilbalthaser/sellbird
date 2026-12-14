@@ -83,6 +83,32 @@ async def _record_agent_request(method: str, path: str, status: int) -> None:
 
 
 # Innermost first: the guard (added next) sets the principal before this runs.
+class _sal_nested_token_middleware:
+    """Propagate Sal's per-call X-Sal-Nested-Token header to sal_runtime.NESTED_TOOL_TOKEN
+    so only the exact callback from an active Sal tool call gets nested inference priority."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            return await self.app(scope, receive, send)
+        nested = ""
+        for k, v in scope.get("headers") or ():
+            if k.lower() == b"x-sal-nested-token":
+                nested = v.decode("latin-1").strip()
+                break
+        if not nested:
+            return await self.app(scope, receive, send)
+        from sellbird.sal_runtime import NESTED_TOOL_TOKEN
+        tok = NESTED_TOOL_TOKEN.set(nested)
+        try:
+            return await self.app(scope, receive, send)
+        finally:
+            NESTED_TOOL_TOKEN.reset(tok)
+
+
+app.add_middleware(_sal_nested_token_middleware)
 app.add_middleware(agent_policy.AgentPolicy, is_off=_agent_is_off, record=_record_agent_request)
 app.add_middleware(auth.DashboardGuard, store=token_store, agent_store=agent_token_store, panes=pane_sessions)
 
@@ -468,6 +494,9 @@ async def get_setup_status():
     # Where each step is fixed: the screen, and the field to start in.
     for c in checks:
         c.update(_SETUP_FIX.get(c["id"], {}))
+        if c["id"] == "email_provider" and provider == "sal":
+            c["fix"] = "inboxes"
+            c["fix_label"] = "Open Inboxes"
 
     required_checks = [c for c in checks if c["required"]]
     completed_required = sum(1 for c in required_checks if c["done"])
@@ -1616,7 +1645,7 @@ async def get_leads():
         leads_ = await state.get_leads(limit=200)
         # The inbox a form's emails should go to: the first one Sellbird
         # reads, or the sender address from the config.
-        boxes = await query_db("SELECT address FROM mailboxes WHERE state != 'removed' ORDER BY created_at LIMIT 1")
+        boxes = await query_db("SELECT address FROM mailboxes WHERE state != 'retired' ORDER BY created_at LIMIT 1")
         inbox = (boxes[0]["address"] if boxes else "") or (getattr(getattr(config, "persona", None), "email", "") or "")
         last_form = next((l for l in leads_ if l.get("via") == "form_email"), None)
         return {
@@ -2932,7 +2961,15 @@ async def set_sending_mode(request: Request):
 @app.post("/api/outbox/draft")
 async def outbox_draft(request: Request):
     """Queue a new email or reply draft for user approval (strictly pending_review).
-    Safe for the coding agent: checks suppressions and never approves or sends."""
+    Enforces prospect identity, conversation ownership, suppressions, pre-send gates,
+    style checks, and holds agent-submitted drafts from blind Approve-All sweeps."""
+    import re as _re
+    from sellbird.agents.sender import STOP_STATUSES
+    from sellbird.config import compliance_footer_lines, compliance_of, live_do_not_contact, load_config
+    from sellbird.email_style import style_problems
+    from sellbird.gate import autopilot_review, pre_send_check
+    from sellbird.state import HELD_FOR_REVIEW
+
     try:
         body = await request.json()
     except Exception:
@@ -2941,7 +2978,7 @@ async def outbox_draft(request: Request):
         body = {}
 
     prospect_id = str(body.get("prospect_id") or "").strip()
-    to_email = str(body.get("to_email") or "").strip().lower()
+    requested_email = str(body.get("to_email") or "").strip().lower()
     subject = str(body.get("subject") or "").strip()
     text = str(body.get("body") or "").strip()
     conversation_id = str(body.get("conversation_id") or "").strip()
@@ -2950,6 +2987,16 @@ async def outbox_draft(request: Request):
     if not subject or not text:
         return JSONResponse(
             {"success": False, "message": "Subject and body are both required."},
+            status_code=400,
+        )
+    if len(subject) > 200 or len(text) > 8000:
+        return JSONResponse(
+            {"success": False, "message": "Subject (max 200 chars) or body (max 8000 chars) is too long."},
+            status_code=400,
+        )
+    if requested_email and not _re.fullmatch(r"[^\s<>,;:\"@]+@[^\s<>,;:\"@]+\.[^\s<>,;:\"@]+", requested_email):
+        return JSONResponse(
+            {"success": False, "message": "Invalid recipient email address format."},
             status_code=400,
         )
 
@@ -2965,16 +3012,31 @@ async def outbox_draft(request: Request):
                     {"success": False, "message": f"Prospect '{prospect_id}' not found."},
                     status_code=404,
                 )
-            if not to_email:
-                to_email = (prospect.email or "").strip().lower()
-        elif to_email:
-            prospect = await state.get_prospect_by_email(to_email)
-            if prospect is not None:
-                prospect_id = prospect.id
+            prospect_email = (prospect.email or "").strip().lower()
+            if requested_email and prospect_email and requested_email != prospect_email:
+                return JSONResponse(
+                    {"success": False, "message": "Recipient email does not match the selected prospect record."},
+                    status_code=400,
+                )
+            to_email = prospect_email
+        elif requested_email:
+            prospect = await state.get_prospect_by_email(requested_email)
+            if prospect is None:
+                return JSONResponse(
+                    {"success": False, "message": f"No prospect found for '{requested_email}'. Add them in People first before drafting in Sellbird."},
+                    status_code=400,
+                )
+            prospect_id = prospect.id
+            to_email = (prospect.email or "").strip().lower()
+        else:
+            return JSONResponse(
+                {"success": False, "message": "A valid prospect_id or known prospect to_email is required."},
+                status_code=400,
+            )
 
         if not to_email or "@" not in to_email:
             return JSONResponse(
-                {"success": False, "message": "A valid recipient email or prospect_id is required."},
+                {"success": False, "message": "Selected prospect has no valid email address."},
                 status_code=400,
             )
 
@@ -2984,7 +3046,82 @@ async def outbox_draft(request: Request):
                 status_code=409,
             )
 
-        kind = "reply" if conversation_id else "manual"
+        thread_ref = ""
+        in_reply_to = ""
+        mailbox_id = ""
+        kind = "manual"
+        if conversation_id:
+            convs = await query_db(
+                "SELECT id, prospect_id, campaign_id, thread_json, mailbox_id "
+                "FROM conversations WHERE id = ? LIMIT 1",
+                (conversation_id,),
+            )
+            if not convs:
+                return JSONResponse(
+                    {"success": False, "message": f"Conversation '{conversation_id}' not found."},
+                    status_code=400,
+                )
+            conv = convs[0]
+            if str(conv.get("prospect_id") or "") != prospect_id:
+                return JSONResponse(
+                    {"success": False, "message": "Conversation does not belong to the specified prospect."},
+                    status_code=400,
+                )
+            kind = "reply"
+            mailbox_id = str(conv.get("mailbox_id") or "")
+            if not campaign_id:
+                campaign_id = str(conv.get("campaign_id") or "")
+            try:
+                thread_msgs = json.loads(conv.get("thread_json") or "[]")
+            except Exception:
+                thread_msgs = []
+            if isinstance(thread_msgs, list):
+                for m in reversed(thread_msgs):
+                    if isinstance(m, dict):
+                        if not thread_ref and m.get("thread_ref"):
+                            thread_ref = str(m["thread_ref"])
+                        if not in_reply_to and m.get("message_id"):
+                            in_reply_to = str(m["message_id"])
+                        if thread_ref and in_reply_to:
+                            break
+        else:
+            if prospect.status in STOP_STATUSES:
+                return JSONResponse(
+                    {"success": False, "message": f"Cannot draft cold email: prospect status is '{prospect.status}'."},
+                    status_code=409,
+                )
+
+        cfg = load_config(str(_resolve_config_file()))
+        outgoing_for_gate = text
+        if kind != "reply":
+            footer = "\n".join(compliance_footer_lines(cfg))
+            if footer and not outgoing_for_gate.rstrip().endswith(footer):
+                outgoing_for_gate = outgoing_for_gate.rstrip() + "\n\n" + footer
+
+        gate = pre_send_check(
+            to_email, subject, outgoing_for_gate,
+            prospect=prospect, allow_risky=True, kind=kind,
+            postal_address=compliance_of(cfg).postal_address,
+            do_not_contact=live_do_not_contact(cfg),
+        )
+        if not gate:
+            return JSONResponse(
+                {"success": False, "message": "Blocked by pre-send safety gate: " + "; ".join(gate.reasons)},
+                status_code=400,
+            )
+
+        principal = getattr(getattr(request, "state", None), "principal", "")
+        held_reasons: list[str] = []
+        style = style_problems(subject, text, kind="reply" if kind == "reply" else "cold", shape=False)
+        if style:
+            held_reasons.extend(style)
+        review = autopilot_review(subject, outgoing_for_gate, cfg, recipient=to_email)
+        if review:
+            held_reasons.extend(review)
+        if principal == "agent" and not held_reasons:
+            held_reasons.append("drafted by agent — approve individually")
+        hold_note = (HELD_FOR_REVIEW + "; ".join(held_reasons))[:300] if held_reasons else ""
+
         send_at = datetime.now(timezone.utc).replace(tzinfo=None).strftime("%Y-%m-%dT%H:%M:%S")
         item_id = await state.add_outbox_item(
             prospect_id=prospect_id,
@@ -2998,17 +3135,24 @@ async def outbox_draft(request: Request):
             step=1,
             kind=kind,
             provider=_current_provider(),
+            thread_ref=thread_ref,
+            in_reply_to=in_reply_to,
+            mailbox_id=mailbox_id,
         )
         if not item_id:
             return JSONResponse(
                 {"success": False, "message": "Could not queue draft in Outbox."},
                 status_code=409,
             )
+        if hold_note:
+            await state.update_outbox_item(item_id, error=hold_note)
+
         action_name = "reply_queued" if kind == "reply" else "outbox_drafted"
+        who = "agent" if principal == "agent" else "user"
         await state.log_action(
             action_name,
-            "writer",
-            {"outbox_id": item_id, "to_email": to_email, "subject": subject, "kind": kind},
+            who,
+            {"outbox_id": item_id, "to": to_email, "to_email": to_email, "subject": subject, "kind": kind},
         )
         return {
             "success": True,
@@ -3019,7 +3163,8 @@ async def outbox_draft(request: Request):
             "conversation_id": conversation_id,
             "to_email": to_email,
             "subject": subject,
-            "message": "Draft queued in Sellbird Outbox awaiting your approval.",
+            "held_for_review": bool(hold_note),
+            "message": "Draft queued in Sellbird Outbox awaiting your individual approval.",
         }
     except Exception as e:
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)
@@ -4972,4 +5117,13 @@ def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
         uvicorn.run(app, host=bind, port=port, log_level="warning",
                     proxy_headers=False, server_header=False, date_header=False)
     finally:
+        try:
+            if _sellbird_process is not None and _sellbird_process.poll() is None:
+                _sellbird_process.terminate()
+                try:
+                    _sellbird_process.wait(timeout=5)
+                except Exception:
+                    _sellbird_process.kill()
+        except Exception:
+            pass
         dashboard_instance.remove(DB_PATH.parent, instance=INSTANCE_ID)

@@ -561,9 +561,10 @@ class Inboxes:
 
     @property
     def several(self) -> bool:
-        """Whether sending routes by inbox: an extra inbox is connected, or
-        unsent email is on one."""
-        return self.routed_mail or any(not i.main for i in self.inboxes.values())
+        """Whether sending routes across more than one inbox."""
+        if MAIN in self.inboxes:
+            return self.routed_mail or any(not i.main for i in self.inboxes.values())
+        return len(self.inboxes) > 1
 
     def get(self, mailbox_id: str) -> Inbox | None:
         return self.inboxes.get(mailbox_id or MAIN)
@@ -631,10 +632,15 @@ class Inboxes:
         elif mailbox_id == MAIN and item.get("conversation_id"):
             mailbox_id = await self.store.conversation_mailbox(item["conversation_id"])
         if mailbox_id == MAIN and MAIN not in self.inboxes:
-            picked = self.pick(campaign_id)
-            if picked is None:
-                return Route("hold", mailbox_id, "no inbox is connected — add an unmanaged Sal account in Set up → Inboxes")
-            mailbox_id = picked.id
+            # Only unassigned manual cold drafts may pick an eligible inbox;
+            # started sequence follow-ups and replies never switch sender address mid-thread.
+            if item.get("kind") == "manual":
+                picked = self.pick(campaign_id)
+                if picked is None:
+                    return Route("hold", mailbox_id, "no inbox is connected — add an unmanaged Sal account in Set up → Inboxes")
+                mailbox_id = picked.id
+            else:
+                return Route("hold", mailbox_id, "original mailbox is no longer active for this thread")
         item["mailbox_id"] = mailbox_id
         inbox = self.get(mailbox_id)
         if inbox is None:
@@ -646,9 +652,13 @@ class Inboxes:
         return Route("send", mailbox_id)
 
 
-def _fingerprint(row: dict) -> tuple:
-    return tuple(row.get(k) for k in ("connection", "provider", "address", "display_name",
-                                      "credential_ref", "settings_json"))
+def _fingerprint(row: dict, config=None) -> tuple:
+    persona_name = getattr(getattr(config, "persona", None), "name", "") if config is not None else ""
+    return (
+        *(row.get(k) for k in ("connection", "provider", "address", "display_name",
+                               "credential_ref", "settings_json")),
+        persona_name,
+    )
 
 
 async def load_inboxes(state, config, env, main_provider: MailProvider | None, *,
@@ -674,7 +684,7 @@ async def load_inboxes(state, config, env, main_provider: MailProvider | None, *
     # When channels.email.provider == "sal" (live workspace), inboxes are
     # explicitly added from Sal's Mail accounts — never synthesize a blank MAIN row.
     email_provider = (getattr(email_cfg, "provider", "") or "").strip().lower()
-    from sellbird.integrations.sal_mail import is_sal_dry_run
+    from sellbird.integrations.sal_mail import fetch_sal_accounts, is_sal_dry_run
     include_main = main_provider is not None and (email_provider != "sal" or is_sal_dry_run())
     if include_main:
         persona = identity_from_config(config)
@@ -693,9 +703,18 @@ async def load_inboxes(state, config, env, main_provider: MailProvider | None, *
     if cache is not None:
         for gone in set(cache) - {r["id"] for r in rows}:
             del cache[gone]
+
+    sal_reachable = False
+    sal_by_id: dict[str, dict] = {}
+    if any(r.get("connection") == "sal" for r in rows):
+        sal_reachable, sal_accounts = await fetch_sal_accounts()
+        sal_by_id = {str(a.get("id") or ""): a for a in sal_accounts if a.get("id")}
+
+    single_non_main = (not include_main) and len(rows) == 1
     for row in rows:
         kept = cache.get(row["id"]) if cache is not None else None
-        if kept is not None and kept[0] == _fingerprint(row):
+        fp = _fingerprint(row, config)
+        if kept is not None and kept[0] == fp:
             provider = kept[1]
         else:
             try:
@@ -706,11 +725,26 @@ async def load_inboxes(state, config, env, main_provider: MailProvider | None, *
                 logger.error(f"Inbox {row.get('address', '')}: can't be used ({type(e).__name__})")
                 provider = None
             if cache is not None and provider is not None:
-                cache[row["id"]] = (_fingerprint(row), provider)
+                cache[row["id"]] = (fp, provider)
+        if row.get("connection") == "sal" and provider is not None and hasattr(provider, "set_live_eligibility"):
+            if sal_reachable:
+                acct = sal_by_id.get(getattr(provider, "account_id", ""))
+                eligible = (
+                    acct is not None
+                    and not acct.get("is_managed_by_sal")
+                    and bool(acct.get("can_send"))
+                )
+                provider.set_live_eligibility(eligible)
+            else:
+                provider.set_live_eligibility(None)
+        if single_non_main and row.get("cap_override") is None:
+            cap = cold_daily_cap(email_cfg, today)
+        else:
+            cap = inbox_cold_cap(row, email_cfg, today)
         inboxes[row["id"]] = Inbox(
             id=row["id"], address=row["address"],
             name=(row.get("display_name") or "").strip() or identity_from_config(config).display_name,
-            provider=provider, cap=inbox_cold_cap(row, email_cfg, today),
+            provider=provider, cap=cap,
             sent_today=await store.sent_since(row["id"], since, kind="sequence"),
             queued_first=queued.get(row["id"], 0),
             paused_reason=row.get("paused_reason") or "")

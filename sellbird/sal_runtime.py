@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +20,7 @@ import httpx
 
 DEFAULT_CONFIG_PATH = Path.home() / ".sal" / "inference.json"
 PREFLIGHT_TIMEOUT_SECONDS = 5.0
+NESTED_TOOL_TOKEN: ContextVar[str] = ContextVar("sal_nested_tool_token", default="")
 
 
 class SalRuntimeError(Exception):
@@ -219,6 +221,9 @@ class SalClient:
             headers["X-Sal-Agent"] = agent
         if task:
             headers["X-Sal-Task"] = task
+        nested_tok = NESTED_TOOL_TOKEN.get("")
+        if nested_tok:
+            headers["X-Sal-Nested-Token"] = nested_tok
 
         started = time.monotonic()
         try:

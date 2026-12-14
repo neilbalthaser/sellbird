@@ -9,7 +9,7 @@ import pytest
 
 from sellbird.config import SellbirdConfig
 from sellbird.integrations.mail_provider import get_mail_provider
-from sellbird.integrations.sal_mail import SalMailProvider
+from sellbird.integrations.sal_mail import SalMailProvider, SalMailReadError
 
 
 def _write_cfg(tmp_path, token="sal-mail-tok"):
@@ -115,21 +115,64 @@ async def test_setup_status_skips_env_requirement_when_sal_managed(monkeypatch, 
     monkeypatch.setattr(dashboard, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(dashboard, "DB_PATH", tmp_path / "sellbird.db")
     monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
+    monkeypatch.setenv("SAL_INFERENCE_CONFIG", str(_write_cfg(tmp_path)))
 
     status = await dashboard.get_setup_status()
     by_id = {c["id"]: c for c in status["checks"]}
     assert by_id["env_file"]["done"] is True
     assert "Sal" in by_id["env_file"]["help"]
-    # Without any Sal inbox added in Inboxes, Connect your email stays unchecked
+    # Without any Sal inbox added in Inboxes, Connect your email stays unchecked and points to inboxes
     assert by_id["email_provider"]["done"] is False
+    assert by_id["email_provider"]["fix"] == "inboxes"
 
 
 @pytest.mark.asyncio
-async def test_multi_inbox_sal_connect_and_managed_refusal(monkeypatch, tmp_path):
+async def test_sal_mail_get_replies_fails_closed(tmp_path):
+    cfg = SellbirdConfig(
+        persona={"name": "Neil", "company": "HP", "role": "Founder", "email": "", "linkedin": "", "tone": "direct"},
+        product={"name": "Sal", "description": "Local AI", "pricing": "$0", "key_benefits": ["Local"], "objection_responses": {}},
+        icp={"industries": ["Legal"], "company_size": "10-100", "titles": ["Partner"], "geography": ["US"]},
+        channels={"email": {"provider": "sal"}},
+    )
+    # 1. Missing endpoint raises SalMailReadError (never returns [])
+    p_missing = SalMailProvider(cfg, {}, account_id="acc-1", endpoint_path=tmp_path / "nope.json")
+    with pytest.raises(SalMailReadError):
+        await p_missing.get_replies()
+
+    # 2. HTTP 502 / 409 raises SalMailReadError
+    cfg_path = _write_cfg(tmp_path)
+    for code in (401, 409, 502):
+        def _err_handler(req: httpx.Request, status=code) -> httpx.Response:
+            return httpx.Response(status, json={"ok": False, "error": f"err {status}"})
+
+        p_err = SalMailProvider(cfg, {}, account_id="acc-1", endpoint_path=cfg_path, transport=httpx.MockTransport(_err_handler))
+        with pytest.raises(SalMailReadError):
+            await p_err.get_replies()
+
+    # 3. Non-JSON body raises SalMailReadError
+    p_bad = SalMailProvider(
+        cfg, {}, account_id="acc-1", endpoint_path=cfg_path,
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, text="<html>oops</html>")),
+    )
+    with pytest.raises(SalMailReadError):
+        await p_bad.get_replies()
+
+    # 4. Transport error raises SalMailReadError
+    def _boom(req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused")
+
+    p_down = SalMailProvider(cfg, {}, account_id="acc-1", endpoint_path=cfg_path, transport=httpx.MockTransport(_boom))
+    with pytest.raises(SalMailReadError):
+        await p_down.get_replies()
+
+
+@pytest.mark.asyncio
+async def test_multi_inbox_sal_connect_lifecycle_and_thread_immutability(monkeypatch, tmp_path):
     from sellbird import inbox_routes
     from sellbird.mailboxes import MAIN, MailboxStore, connect_sal_mailbox, load_inboxes
 
     monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
+    monkeypatch.setenv("SAL_INFERENCE_CONFIG", str(_write_cfg(tmp_path)))
     cfg = SellbirdConfig(
         persona={"name": "Neil", "company": "HelloPartner.ai", "role": "Founder", "email": "", "linkedin": "", "tone": "direct"},
         product={"name": "Sal", "description": "Local AI", "pricing": "$0", "key_benefits": ["Local"], "objection_responses": {}},
@@ -139,24 +182,55 @@ async def test_multi_inbox_sal_connect_and_managed_refusal(monkeypatch, tmp_path
     store = MailboxStore(db_path=str(tmp_path / "sellbird.db"))
     await store.init_db()
 
+    live_accounts = [
+        {"id": "sal-1", "email": "sales1@tryhp.com", "is_managed_by_sal": False, "can_send": True, "eligible_for_outreach": True},
+        {"id": "sal-2", "email": "sales2@tryhp.com", "is_managed_by_sal": False, "can_send": True, "eligible_for_outreach": True},
+    ]
+
+    async def fake_fetch_sal_accounts(**kwargs):
+        return True, list(live_accounts)
+
+    monkeypatch.setattr("sellbird.integrations.sal_mail.fetch_sal_accounts", fake_fetch_sal_accounts)
+
     # Live Sal workspace starts with 0 inboxes (no synthetic blank MAIN row)
     empty = await load_inboxes(store, cfg, {}, SalMailProvider(cfg, {}))
     assert list(empty.inboxes.keys()) == []
 
-    # Connect two separate Sal accounts
+    # 1 connected Sal inbox -> several == False
     id1 = await connect_sal_mailbox(store, cfg, account_id="sal-1", address="sales1@tryhp.com", display_name="Neil", warmup_started_at="")
+    one = await load_inboxes(store, cfg, {}, SalMailProvider(cfg, {}))
+    assert MAIN not in one.inboxes
+    assert one.several is False
+    assert one.get(id1).connected is True
+
+    # Connect second Sal inbox -> several == True
     id2 = await connect_sal_mailbox(store, cfg, account_id="sal-2", address="sales2@tryhp.com", display_name="Neil", warmup_started_at="")
-    loaded = await load_inboxes(store, cfg, {}, SalMailProvider(cfg, {}))
-    assert MAIN not in loaded.inboxes
-    assert set(loaded.inboxes.keys()) == {id1, id2}
-    assert loaded.several is True
+    two = await load_inboxes(store, cfg, {}, SalMailProvider(cfg, {}))
+    assert set(two.inboxes.keys()) == {id1, id2}
+    assert two.several is True
+
+    # Flipping sal-1 back to managed immediately marks it not connected in load_inboxes
+    live_accounts[0]["is_managed_by_sal"] = True
+    live_accounts[0]["eligible_for_outreach"] = False
+    after_flip = await load_inboxes(store, cfg, {}, SalMailProvider(cfg, {}))
+    assert after_flip.get(id1).connected is False
+    assert after_flip.get(id2).connected is True
+
+    # Thread immutability: MAIN-origin follow-up (step 2) or reply does NOT silently switch sender address
+    follow_up_route = await after_flip.route({"kind": "sequence", "step": 2, "campaign_id": "c1", "prospect_id": "p1", "mailbox_id": ""})
+    assert follow_up_route.action == "hold"
+    manual_route = await after_flip.route({"kind": "manual", "step": 1, "campaign_id": "c1", "prospect_id": "p1", "mailbox_id": ""})
+    assert manual_route.action == "send"
+    assert manual_route.mailbox_id == id2
+
+    # Demo Dry-Run holds sends cleanly (is_configured() == False)
+    monkeypatch.setenv("SAL_MAIL_DRY_RUN", "1")
+    assert SalMailProvider(cfg, {}, account_id="sal-1").is_configured() is False
+    monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
 
     # Route rejects managed Sal accounts via _connect_sal
-    fake_accounts = [
-        {"id": "sal-managed", "email": "me@hellopartner.ai", "is_managed_by_sal": True, "can_send": True, "eligible_for_outreach": False},
-    ]
     async def fake_list_sal_accounts(**kwargs):
-        return fake_accounts
+        return [{"id": "sal-managed", "email": "me@hellopartner.ai", "is_managed_by_sal": True, "can_send": True, "eligible_for_outreach": False}]
 
     monkeypatch.setattr("sellbird.integrations.sal_mail.list_sal_accounts", fake_list_sal_accounts)
     resp = await inbox_routes._connect_sal({"account_id": "sal-managed"}, cfg, {})
@@ -165,7 +239,7 @@ async def test_multi_inbox_sal_connect_and_managed_refusal(monkeypatch, tmp_path
 
 
 @pytest.mark.asyncio
-async def test_get_settings_includes_sal_mail_status(monkeypatch, tmp_path):
+async def test_get_settings_and_real_sal_mail_status(monkeypatch, tmp_path):
     from sellbird import dashboard
 
     cfg_path = tmp_path / "sellbird.local.yaml"
@@ -176,13 +250,21 @@ async def test_get_settings_includes_sal_mail_status(monkeypatch, tmp_path):
     monkeypatch.setattr(dashboard, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(dashboard, "_resolve_config_file", lambda: cfg_path)
     monkeypatch.setattr(dashboard, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(dashboard, "DB_PATH", tmp_path / "sellbird.db")
+    monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
+    monkeypatch.setenv("SAL_INFERENCE_CONFIG", str(_write_cfg(tmp_path)))
 
-    async def fake_sal_mail():
-        return {"connected": True, "mode": "dry_run", "selected_email": "", "account_count": 2}
+    async def fake_list(**kwargs):
+        return [
+            {"id": "a1", "email": "s1@tryhp.com", "eligible_for_outreach": True},
+            {"id": "a2", "email": "me@hp.ai", "eligible_for_outreach": False},
+        ]
 
-    monkeypatch.setattr(dashboard, "_sal_mail_status", fake_sal_mail)
+    monkeypatch.setattr("sellbird.integrations.sal_mail.list_sal_accounts", fake_list)
     data = await dashboard.get_settings()
     assert data["provider"] == "sal"
-    assert data["sal_mail"]["mode"] == "dry_run"
-    assert data["sal_mail"]["account_count"] == 2
+    assert data["sal_mail"]["connected"] is True
+    assert data["sal_mail"]["eligible_account_count"] == 1
+    assert data["sal_mail"]["total_account_count"] == 2
+    assert data["sal_mail"]["connected_inbox_count"] == 0
 

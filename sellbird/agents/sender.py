@@ -753,8 +753,8 @@ class Sender:
         return body.rstrip() + "\n\n" + footer
 
     def _outgoing_body(self, item: dict) -> str:
-        """The exact body that goes out: cold email gets the footer, replies don't."""
-        if item["kind"] == "sequence":
+        """The exact body that goes out: cold email (sequence or manual) gets the footer, replies don't."""
+        if item["kind"] != "reply":
             return self._with_footer(item["body"])
         return item["body"]
 
@@ -821,8 +821,8 @@ class Sender:
         suppressed = await self.state.is_suppressed(item["to_email"])
         if suppressed:
             return "cancelled", f"suppressed ({suppressed})"
-        if item["kind"] == "sequence":
-            # Stop-on-reply / opt-out: never continue a sequence after contact.
+        if item["kind"] != "reply":
+            # Stop-on-reply / opt-out: never send cold email (sequence or manual) after stop status.
             if prospect.status in STOP_STATUSES:
                 return "cancelled", f"prospect status '{prospect.status}'"
             # The user already emailed them by hand: whatever Sellbird staged
@@ -1006,14 +1006,14 @@ class Sender:
                 inbox = inboxes.get(route.mailbox_id)
                 if inbox.sent_this_cycle >= MAX_SENDS_PER_CYCLE:
                     continue
-                if item["kind"] == "sequence" and inbox.cold_left <= 0:
+                if item["kind"] != "reply" and inbox.cold_left <= 0:
                     held_cold += 1
                     continue
                 provider = inbox.provider
-            elif item["kind"] == "sequence" and sent_cold >= cold_left:
+            elif item["kind"] != "reply" and sent_cold >= cold_left:
                 held_cold += 1
                 continue
-            needs_check = self.precleared is not None and item["kind"] == "sequence"
+            needs_check = self.precleared is not None and item["kind"] != "reply"
 
             prospect = await self.state.get_prospect(item["prospect_id"])
             blocked = await self._blocked(item, prospect, allow_risky)
@@ -1034,7 +1034,7 @@ class Sender:
             names = await self._recipient_names(prospect) if needs_check else ("", "")
             # Cold email waits for the recipient's send window, however
             # late it was approved; replies don't.
-            if (window is not None and item["kind"] == "sequence"
+            if (window is not None and item["kind"] != "reply"
                     and await self._outside_window(
                         item, await self._zone_or_default(prospect, given=country, names=names),
                         window)):

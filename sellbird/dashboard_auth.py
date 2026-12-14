@@ -540,9 +540,12 @@ class DashboardGuard:
         if public:
             return await self.app(scope, receive, send_secured)
 
-        # A pane's sign-in code is swapped here, with no token yet. Host and
-        # provenance were checked above; the body must be JSON.
+        # A pane's sign-in code is swapped here, with no token yet. Require
+        # same-origin browser Origin + JSON body so non-browser local clients
+        # cannot self-redeem codes.
         if self.panes is not None and method == "POST" and path == PANE_PATH:
+            if len(origins) != 1 or origins[0].lower() != f"http://{host_header}":
+                return await deny(403, "cross_origin", "Pane sign-in requires a same-origin browser request.")
             if not _is_json(headers.get("content-type", [""])[0]):
                 return await deny(415, "unsupported_media_type", "Request bodies must be application/json.")
             scope.setdefault("state", {})["principal"] = "nobody"

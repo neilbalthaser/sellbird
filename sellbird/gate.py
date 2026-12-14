@@ -201,7 +201,7 @@ def pre_send_check(
             reasons.append("recipient does not match the prospect record")
         allowed = DELIVERABLE_STATUSES if allow_risky else {"verified"}
         # Replies go back to someone who emailed US — deliverability proven.
-        if kind == "sequence" and (prospect.email_status or "guess") not in allowed:
+        if kind != "reply" and (prospect.email_status or "guess") not in allowed:
             reasons.append(
                 f"email_status '{prospect.email_status or 'guess'}' is not deliverable"
             )
@@ -233,7 +233,7 @@ def pre_send_check(
     if len(links) > MAX_LINKS:
         reasons.append(f"too many links ({len(links)} > {MAX_LINKS})")
 
-    if kind == "sequence" and postal_address.strip() and postal_address.strip() not in body:
+    if kind != "reply" and postal_address.strip() and postal_address.strip() not in body:
         reasons.append("postal address footer missing")
 
     # No HTML — Sellbird sends plain text only
