@@ -1676,11 +1676,10 @@ async function loadSettings() {
         statusBadge = '<span class="email-tag risky">No inboxes added yet</span>';
       }
       salCard.innerHTML =
-        '<div class="settings-row">' +
+        '<div class="settings-row" style="grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:24px">' +
           '<div>' +
             '<h3>Managed by Sal ' + statusBadge + '</h3>' +
-            '<p class="desc">Sellbird sends email and reads replies using accounts from <b>Sal Settings → Mail</b> — no separate Gmail OAuth apps, SMTP passwords, or <code>.env</code> credentials needed here. ' +
-            'To use an account in Sellbird, first turn <b>Sal manages this inbox</b> off for that account in <b>Sal Settings → Mail</b> (so Sal\'s automatic inbox triage won\'t move prospect replies or bounces out of INBOX or mix cold outreach into your Daily Brief), then add one or more accounts under <b>Set up → Inboxes</b>.</p>' +
+            '<p class="desc">Sellbird uses email accounts from <b>Sal Settings → Mail</b>. Turn <b>Sal manages this inbox</b> off on any account so Sellbird can manage it, then add it under <b>Set up → Inboxes</b>.</p>' +
           '</div>' +
           '<div class="fields" style="display:flex;flex-direction:column;gap:8px;align-items:flex-end;justify-content:center">' +
             '<button type="button" class="btn btn-primary btn-sm" onclick="showTab(\'inboxes\')">Open Inboxes</button>' +
@@ -3369,8 +3368,7 @@ async function loadInboxes() {
     html += '<div class="card">' +
       '<div class="card-title">No sending inboxes added yet</div>' +
       '<p class="desc">Sellbird sends and reads replies using email accounts set up in <b>Sal Settings → Mail</b>. You can add one inbox or several — each gets its own daily cap, warmup ramp, and campaign assignment.</p>' +
-      '<div class="notice wait" style="margin:12px 0"><b>Before adding an account:</b> Open <b>Sal Settings → Mail</b>, edit the account you want Sellbird to use, and turn <b>Sal manages this inbox</b> off. ' +
-      'Why? When Sal manages an inbox, Sal\'s automatic Zero-Inbox triage moves incoming messages out of INBOX and summarizes them in your Daily Brief — which can hide prospect replies and bounces from Sellbird and mix cold outreach into your personal inbox.</div>' +
+      '<div class="notice wait" style="margin:12px 0"><b>Before adding an account:</b> Turn <b>Sal manages this inbox</b> off in <b>Sal Settings → Mail</b> so Sellbird can manage replies, bounces, and sending without conflicting with Sal\'s inbox triage.</div>' +
       (eligibleCount > 0
         ? '<p class="desc" style="margin-bottom:12px"><b>' + eligibleCount + '</b> unmanaged Sal ' + (eligibleCount === 1 ? 'account is' : 'accounts are') + ' ready to add.</p>'
         : (managedCount > 0
@@ -3657,8 +3655,7 @@ function openAddSalInbox() {
   }
 
   const whyBox = '<div class="notice wait" style="margin-bottom:14px">' +
-    '<b>Why must "Sal manages this inbox" be turned off?</b> Sal\'s automatic Zero-Inbox triage moves incoming messages out of INBOX and summarizes them in your Daily Brief. ' +
-    'Turning it off for outreach accounts in <b>Sal Settings → Mail</b> ensures Sellbird never misses a prospect reply or bounce and keeps cold outreach separate from your personal inbox.</div>';
+    '<b>Why?</b> Turn <b>Sal manages this inbox</b> off in <b>Sal Settings → Mail</b> so Sellbird can manage replies, bounces, and sending without conflicting with Sal\'s inbox triage.</div>';
 
   const form = eligible.length
     ? '<div class="form-row"><div class="form-group"><label class="form-label" for="add-sal-name">Sender name <span class="optional-tag">optional</span></label>' +
