@@ -393,8 +393,8 @@ async def seed(db_path: Path):
         await state.increment_usage(provider="sal")
 
     # Activity feed entries
-    await state.log_action("draft_written", "writer", {"prospect": "David Reyes (Hartwell & Reyes)", "brain": "Sal (Local)"})
-    await state.log_action("draft_written", "writer", {"prospect": "Rachel Kim (Cascadia Litigation)", "brain": "Sal (Local)"})
+    await state.log_action("outbox_drafted", "writer", {"prospect": "David Reyes (Hartwell & Reyes)", "brain": "Sal (Local)"})
+    await state.log_action("outbox_drafted", "writer", {"prospect": "Rachel Kim (Cascadia Litigation)", "brain": "Sal (Local)"})
     await state.log_action("reply_classified", "handler", {"prospect": "Elena Morales (Summit Ridge)", "intent": "interested"})
     await state.log_action("reply_classified", "handler", {"prospect": "Jordan Patel (Northstar Civil)", "intent": "question"})
 

@@ -2937,10 +2937,11 @@ async def outbox_draft(request: Request):
                 {"success": False, "message": "Could not queue draft in Outbox."},
                 status_code=409,
             )
+        action_name = "reply_queued" if kind == "reply" else "outbox_drafted"
         await state.log_action(
-            "draft_written",
-            "agent" if _who(request) == "agent" else "user",
-            {"outbox_id": item_id, "to_email": to_email, "kind": kind},
+            action_name,
+            "writer",
+            {"outbox_id": item_id, "to_email": to_email, "subject": subject, "kind": kind},
         )
         return {
             "success": True,
