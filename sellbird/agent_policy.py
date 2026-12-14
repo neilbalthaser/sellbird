@@ -42,6 +42,7 @@ AGENT_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", r"/api/prospects"),
     ("GET", r"/api/conversations"),
     ("GET", r"/api/outbox"),
+    ("POST", r"/api/outbox/draft"),         # queues pending_review draft; only you approve/send
     ("GET", r"/api/signals"),
     ("GET", r"/api/discover/providers"),
     ("GET", r"/api/inboxes"),

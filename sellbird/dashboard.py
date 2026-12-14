@@ -2862,6 +2862,101 @@ async def set_sending_mode(request: Request):
     return out
 
 
+@app.post("/api/outbox/draft")
+async def outbox_draft(request: Request):
+    """Queue a new email or reply draft for user approval (strictly pending_review).
+    Safe for the coding agent: checks suppressions and never approves or sends."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    prospect_id = str(body.get("prospect_id") or "").strip()
+    to_email = str(body.get("to_email") or "").strip().lower()
+    subject = str(body.get("subject") or "").strip()
+    text = str(body.get("body") or "").strip()
+    conversation_id = str(body.get("conversation_id") or "").strip()
+    campaign_id = str(body.get("campaign_id") or "").strip()
+
+    if not subject or not text:
+        return JSONResponse(
+            {"success": False, "message": "Subject and body are both required."},
+            status_code=400,
+        )
+
+    try:
+        state = _state()
+        await state.init_db()
+
+        prospect = None
+        if prospect_id:
+            prospect = await state.get_prospect(prospect_id)
+            if prospect is None:
+                return JSONResponse(
+                    {"success": False, "message": f"Prospect '{prospect_id}' not found."},
+                    status_code=404,
+                )
+            if not to_email:
+                to_email = (prospect.email or "").strip().lower()
+        elif to_email:
+            prospect = await state.get_prospect_by_email(to_email)
+            if prospect is not None:
+                prospect_id = prospect.id
+
+        if not to_email or "@" not in to_email:
+            return JSONResponse(
+                {"success": False, "message": "A valid recipient email or prospect_id is required."},
+                status_code=400,
+            )
+
+        if await state.is_suppressed(to_email):
+            return JSONResponse(
+                {"success": False, "message": f"{to_email} is on the never-email suppression list."},
+                status_code=409,
+            )
+
+        kind = "reply" if conversation_id else "manual"
+        send_at = datetime.now(timezone.utc).replace(tzinfo=None).strftime("%Y-%m-%dT%H:%M:%S")
+        item_id = await state.add_outbox_item(
+            prospect_id=prospect_id,
+            to_email=to_email,
+            subject=subject,
+            body=text,
+            send_at=send_at,
+            status="pending_review",
+            campaign_id=campaign_id,
+            conversation_id=conversation_id,
+            step=1,
+            kind=kind,
+            provider=_current_provider(),
+        )
+        if not item_id:
+            return JSONResponse(
+                {"success": False, "message": "Could not queue draft in Outbox."},
+                status_code=409,
+            )
+        await state.log_action(
+            "draft_written",
+            "agent" if _who(request) == "agent" else "user",
+            {"outbox_id": item_id, "to_email": to_email, "kind": kind},
+        )
+        return {
+            "success": True,
+            "id": item_id,
+            "status": "pending_review",
+            "kind": kind,
+            "prospect_id": prospect_id,
+            "conversation_id": conversation_id,
+            "to_email": to_email,
+            "subject": subject,
+            "message": "Draft queued in Sellbird Outbox awaiting your approval.",
+        }
+    except Exception as e:
+        return JSONResponse({"success": False, "message": str(e)}, status_code=500)
+
+
 @app.post("/api/outbox/approve-all")
 async def outbox_approve_all():
     try:
