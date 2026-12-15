@@ -495,7 +495,7 @@ class Trainer:
 
         self.last_error = ""
         self.last_summary = None
-        load_dotenv()
+        load_dotenv(PROJECT_ROOT / ".env")
         await self.state.init_db()
 
         url = _normalize_start_url(url)

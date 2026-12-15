@@ -494,6 +494,20 @@ async def test_delete_prospect_cancels_drafts_cleans_campaigns_and_blocks_agent(
     assert outbox[0]["error"] == "prospect removed"
 
 
+def test_load_env_reads_workspace_project_root_dotenv(tmp_path, monkeypatch):
+    from sellbird import config as cfg_mod
+
+    (tmp_path / ".env").write_text("REOON_API_KEY=reoon-workspace-key-123\nSERPER_API_KEY=serper-ws-456\n", encoding="utf-8")
+    monkeypatch.setattr(cfg_mod, "PROJECT_ROOT", tmp_path)
+    monkeypatch.delenv("REOON_API_KEY", raising=False)
+    monkeypatch.delenv("SERPER_API_KEY", raising=False)
+
+    env = cfg_mod.load_env()
+    assert env.reoon_api_key == "reoon-workspace-key-123"
+    assert env.serper_api_key == "serper-ws-456"
+
+
+
 
 
 

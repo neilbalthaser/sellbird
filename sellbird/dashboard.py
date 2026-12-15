@@ -818,13 +818,10 @@ async def save_env_settings(request: Request):
             except Exception as e:
                 logger.warning("Failed to write .env: %s", e)
                 return {"success": False, "message": "Could not write .env file."}
-            # The sign-in clients and discovery keys take effect now without a
-            # restart (load_dotenv never overwrites a value already set).
-            for key in ("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "M365_CLIENT_ID", "M365_TENANT_ID",
-                        "SERPER_API_KEY", "TINYFISH_API_KEY", "SCAVIO_API_KEY",
-                        "DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"):
-                if key in updates:
-                    os.environ[key] = updates[key]
+            # Updated keys take effect immediately without a restart
+            # (load_dotenv never overwrites a value already set in os.environ).
+            for key, value in updates.items():
+                os.environ[key] = value
     return {"success": True}
 
 
