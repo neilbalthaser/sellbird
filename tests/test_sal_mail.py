@@ -507,6 +507,63 @@ def test_load_env_reads_workspace_project_root_dotenv(tmp_path, monkeypatch):
     assert env.serper_api_key == "serper-ws-456"
 
 
+@pytest.mark.asyncio
+async def test_save_limits_updates_yaml_and_blocks_agent(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from sellbird import dashboard
+    from sellbird.config import load_config
+    from sellbird.main import in_quiet_hours
+
+    cfg_path = tmp_path / "sellbird.local.yaml"
+    cfg_path.write_text(
+        "persona:\n"
+        "  name: Neil\n  role: Founder\n  company: HelloPartner.ai\n  email: ''\n  linkedin: ''\n  tone: direct\n"
+        "product:\n"
+        "  name: Sal\n  description: Local AI\n  pricing: '$9.99'\n  key_benefits: []\n  objection_responses: {}\n"
+        "icp:\n"
+        "  industries: ['SaaS']\n  company_size: '1-10'\n  titles: ['Founder']\n  geography: ['US']\n"
+        "channels:\n"
+        "  email:\n    provider: sal\n    max_daily_sends: 10\n    send_to_risky: false\n"
+        "usage:\n"
+        "  quiet_hours:\n    start: '22:00'\n    end: '07:00'\n    timezone: America/Los_Angeles\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(dashboard, "_offer_config_file", lambda: cfg_path)
+
+    async def _mk_req(payload, principal="pane"):
+        async def _json():
+            return payload
+        return SimpleNamespace(
+            headers={"content-type": "application/json"},
+            json=_json,
+            state=SimpleNamespace(principal=principal),
+        )
+
+    agent_resp = await dashboard.save_limits(await _mk_req({"max_daily_sends": 20}, principal="agent"))
+    assert agent_resp.status_code == 403
+
+    ok_resp = await dashboard.save_limits(await _mk_req({
+        "max_daily_sends": 25,
+        "per_inbox_daily_cap": 20,
+        "max_bounce_rate": 0.04,
+        "quiet_start": "00:00",
+        "quiet_end": "00:00",
+        "follow_ups": True,
+        "sequence_length": 2,
+        "send_to_risky": True,
+    }))
+    assert ok_resp["success"] is True
+
+    cfg = load_config(str(cfg_path))
+    assert cfg.channels.email.max_daily_sends == 25
+    assert cfg.channels.email.per_inbox_daily_cap == 20
+    assert cfg.channels.email.max_bounce_rate == 0.04
+    assert cfg.channels.email.send_to_risky is True
+    assert cfg.writer.sequence_length == 2
+    assert in_quiet_hours(cfg) is False
+
+
+
 
 
 

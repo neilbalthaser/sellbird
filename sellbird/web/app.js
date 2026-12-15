@@ -1942,13 +1942,22 @@ async function loadSellbirdStatus() {
   let statusTitle = 'Sellbird is stopped. Open the engine controls.';
   if (running) {
     if (phase === 'sleeping') {
-      let mins = 0;
+      let countdown = '';
       if (data.next_cycle_at) {
         const diffMs = Date.parse(data.next_cycle_at) - Date.now();
-        if (!Number.isNaN(diffMs) && diffMs > 0) mins = Math.max(1, Math.ceil(diffMs / 60000));
+        if (!Number.isNaN(diffMs) && diffMs > 0) {
+          const mins = Math.max(1, Math.ceil(diffMs / 60000));
+          if (mins >= 60) {
+            const hrs = Math.floor(mins / 60), rem = mins % 60;
+            countdown = rem ? (hrs + 'h ' + rem + 'm') : (hrs + 'h');
+          } else {
+            countdown = mins + 'm';
+          }
+        }
       }
-      statusText = mins ? ('Idle · next in ' + mins + 'm') : 'Idle';
-      statusTitle = 'Auto heartbeat is on; sleeping between cycles. Open the engine controls.';
+      const sleepLabel = data.phase_detail || 'Idle';
+      statusText = countdown ? (sleepLabel + ' · next in ' + countdown) : sleepLabel;
+      statusTitle = 'Auto heartbeat is on; sleeping until the next cycle. Open the engine controls.';
     } else {
       statusText = data.phase_detail ? ('Working · ' + data.phase_detail) : 'Running';
       statusTitle = 'Sellbird is actively running a cycle. Open the engine controls.';
@@ -5259,20 +5268,35 @@ function limitsHtml(d) {
       '<p class="w-f">' + (auto ? 'Turning autopilot off works at once.' : 'Autopilot is turned on under <b>Sending and keys</b>, by typing its name.') +
       ' There is no other rule that sends without you.</p></div></section>' +
     '<section class="sec"><h2>Email limits</h2><div class="w">' +
-      r('Emails a day', 'Across every inbox. <code>channels.email.max_daily_sends</code>', escHtml(String(d.max_daily_sends))) +
-      r('Per inbox, a day', 'A new inbox ramps up to this. <code>channels.email.per_inbox_daily_cap</code>', escHtml(String(d.per_inbox_daily_cap))) +
-      r('Bounce limit', 'Past this share of bounces, all sending pauses by itself. <code>channels.email.max_bounce_rate</code>',
-        escHtml(String(Math.round(d.max_bounce_rate * 1000) / 10)) + '%') +
-      r('Sending hours', w ? 'Their local time' + (w.weekdays_only ? ', weekdays only' : '') + '. <code>channels.email.send_window</code>'
-                          : 'No window set. <code>channels.email.send_window</code>',
+      '<div class="row"><div class="grow"><p class="t">Emails a day</p><p class="s">Across every inbox.</p></div>' +
+        '<input class="form-input" id="lim-max-daily" type="number" min="1" max="500" style="width:82px;text-align:right" value="' + escHtml(String(d.max_daily_sends)) + '"></div>' +
+      '<div class="row"><div class="grow"><p class="t">Per inbox, a day</p><p class="s">A new inbox ramps up to this.</p></div>' +
+        '<input class="form-input" id="lim-per-inbox" type="number" min="1" max="200" style="width:82px;text-align:right" value="' + escHtml(String(d.per_inbox_daily_cap)) + '"></div>' +
+      '<div class="row"><div class="grow"><p class="t">Bounce limit</p><p class="s">Past this share of bounces, all sending pauses by itself.</p></div>' +
+        '<div style="display:flex;align-items:center;gap:4px"><input class="form-input" id="lim-bounce-pct" type="number" min="1" max="25" step="0.5" style="width:72px;text-align:right" value="' + escHtml(String(Math.round(d.max_bounce_rate * 1000) / 10)) + '"><span class="muted">%</span></div></div>' +
+      r('Sending hours', w ? 'Their local time' + (w.weekdays_only ? ', weekdays only' : '') + '.'
+                          : 'No window set.',
         w ? escHtml(w.start) + ' to ' + escHtml(w.end) : 'Any time') +
-      r('Quiet hours', 'Sellbird does nothing in these hours, ' + escHtml(q.timezone || '') + '. <code>usage.quiet_hours</code>',
-        escHtml(q.start || '') + ' to ' + escHtml(q.end || '')) +
-      r('Follow-ups', 'They stop on a reply, a booked meeting or an opt-out. <code>writer.sequence_length</code>',
-        d.follow_ups ? escHtml(String(d.sequence_length)) + ' emails' : 'Off') +
-      r('Catch-all addresses', 'Addresses that cannot be confirmed either way. <code>channels.email.send_to_risky</code>',
-        d.send_to_risky ? 'Sent to' : 'Not sent to') +
-      '<p class="w-f">Change these in ' + file + '. A running Sellbird picks them up on its next cycle.</p></div></section>' +
+      '<div class="row"><div class="grow"><p class="t">Quiet hours</p><p class="s">Sellbird sleeps during these hours (' + escHtml(q.timezone || 'local') + '). Set equal (e.g. 00:00 to 00:00) to turn off.</p></div>' +
+        '<div style="display:flex;align-items:center;gap:6px">' +
+          '<input class="form-input" id="lim-quiet-start" type="time" style="width:108px" value="' + escHtml(q.start || '22:00') + '">' +
+          '<span class="muted">to</span>' +
+          '<input class="form-input" id="lim-quiet-end" type="time" style="width:108px" value="' + escHtml(q.end || '07:00') + '">' +
+        '</div></div>' +
+      '<div class="row"><div class="grow"><p class="t">Follow-ups</p><p class="s">Stop automatically on a reply, booked meeting, or opt-out.</p></div>' +
+        '<select class="form-input" id="lim-followups" style="width:130px">' +
+          '<option value="0"' + (!d.follow_ups ? ' selected' : '') + '>Off</option>' +
+          [1, 2, 3, 4, 5, 6].map(n => '<option value="' + n + '"' + (d.follow_ups && d.sequence_length === n ? ' selected' : '') + '>' + n + (n === 1 ? ' email' : ' emails') + '</option>').join('') +
+        '</select></div>' +
+      '<div class="row"><div class="grow"><p class="t">Catch-all addresses</p><p class="s">Addresses that cannot be confirmed either way (risky).</p></div>' +
+        '<select class="form-input" id="lim-risky" style="width:155px">' +
+          '<option value="false"' + (!d.send_to_risky ? ' selected' : '') + '>Not sent to</option>' +
+          '<option value="true"' + (d.send_to_risky ? ' selected' : '') + '>Send to catch-all</option>' +
+        '</select></div>' +
+      '<div class="row" style="justify-content:flex-end;gap:10px;align-items:center">' +
+        '<span class="muted" style="font-size:12px">Toggle Auto off/on to wake a sleeping heartbeat immediately.</span>' +
+        '<button type="button" class="btn btn-primary btn-sm" id="lim-save-btn" onclick="saveEmailLimits()">Save limits</button>' +
+      '</div></div></section>' +
     (t ? '<section class="sec"><h2>Text limits</h2><div class="w">' +
       r('Texting', t.enabled ? 'Approved texts go out each cycle.' : 'Nothing sends while it is off.', t.enabled ? 'On' : 'Off', t.enabled ? 'good' : '') +
       r('Quiet hours', 'Their local time when Sellbird knows it, else yours. <code>texting.quiet_hours</code>',
@@ -5281,6 +5305,34 @@ function limitsHtml(d) {
         t.reply_to_inbound ? 'Allowed' : 'Needs a recorded yes') +
       '<p class="w-f">The consent rules themselves are under <b>Texting and consent</b> and cannot be turned off.</p></div></section>' : '') +
     '</div>';
+}
+
+async function saveEmailLimits() {
+  const btn = document.getElementById('lim-save-btn');
+  const followVal = Number(document.getElementById('lim-followups').value);
+  const payload = {
+    max_daily_sends: Number(document.getElementById('lim-max-daily').value),
+    per_inbox_daily_cap: Number(document.getElementById('lim-per-inbox').value),
+    max_bounce_rate: Number(document.getElementById('lim-bounce-pct').value) / 100,
+    quiet_start: document.getElementById('lim-quiet-start').value,
+    quiet_end: document.getElementById('lim-quiet-end').value,
+    follow_ups: followVal > 0,
+    sequence_length: followVal > 0 ? followVal : 1,
+    send_to_risky: document.getElementById('lim-risky').value === 'true',
+  };
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  const res = await api('/api/limits', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  if (res && res.success) {
+    showToast('Limits saved.', 'success');
+    loadLimits();
+  } else {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save limits'; }
+    showToast(failMsg(res, 'Could not save limits.'), 'error');
+  }
 }
 
 async function limitsToggle(action) {

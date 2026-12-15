@@ -2793,6 +2793,100 @@ async def get_limits():
     }
 
 
+@app.post("/api/limits")
+async def save_limits(request: Request):
+    """Save editable Email limits & quiet hours to sellbird.local.yaml (human-only)."""
+    from datetime import time as _time
+    import yaml
+    from sellbird.config import SellbirdConfig
+    from sellbird.textio import read_user_text
+
+    if getattr(request.state, "principal", "") == "agent":
+        return _refuse("Changing limits requires your click.", 403)
+    body = await _json_body(request)
+    if not body:
+        return _refuse("Nothing to save.", 400)
+
+    def _int_field(key: str, lo: int, hi: int) -> int | None:
+        if key not in body or body[key] is None:
+            return None
+        try:
+            v = int(body[key])
+        except (TypeError, ValueError):
+            raise ValueError(f"{key} must be a whole number")
+        if v < lo or v > hi:
+            raise ValueError(f"{key} must be between {lo} and {hi}")
+        return v
+
+    def _time_field(key: str) -> str | None:
+        if key not in body or body[key] is None:
+            return None
+        s = str(body[key]).strip()
+        try:
+            parsed = _time.fromisoformat(s)
+        except ValueError:
+            raise ValueError(f"{key} must be a valid 24-hour time like 22:00")
+        return f"{parsed.hour:02d}:{parsed.minute:02d}"
+
+    try:
+        max_daily = _int_field("max_daily_sends", 1, 500)
+        per_inbox = _int_field("per_inbox_daily_cap", 1, 200)
+        seq_len = _int_field("sequence_length", 1, 6)
+        bounce_rate = None
+        if "max_bounce_rate" in body and body["max_bounce_rate"] is not None:
+            try:
+                bounce_rate = float(body["max_bounce_rate"])
+            except (TypeError, ValueError):
+                raise ValueError("max_bounce_rate must be a number")
+            if bounce_rate < 0.01 or bounce_rate > 0.25:
+                raise ValueError("Bounce limit must be between 1% and 25%")
+        quiet_start = _time_field("quiet_start")
+        quiet_end = _time_field("quiet_end")
+        follow_ups = body.get("follow_ups") if isinstance(body.get("follow_ups"), bool) else None
+        send_to_risky = body.get("send_to_risky") if isinstance(body.get("send_to_risky"), bool) else None
+    except ValueError as e:
+        return _refuse(str(e), 400)
+
+    cfg_path = _offer_config_file()
+    try:
+        raw = read_user_text(cfg_path)
+        data = yaml.safe_load(raw) or {}
+        if not isinstance(data, dict):
+            return _refuse(f"{cfg_path.name} is not a YAML mapping.", 400)
+        email_sec = data.setdefault("channels", {}).setdefault("email", {})
+        if max_daily is not None:
+            email_sec["max_daily_sends"] = max_daily
+        if per_inbox is not None:
+            email_sec["per_inbox_daily_cap"] = per_inbox
+        if bounce_rate is not None:
+            email_sec["max_bounce_rate"] = round(bounce_rate, 4)
+        if follow_ups is not None:
+            email_sec["follow_ups"] = follow_ups
+        if send_to_risky is not None:
+            email_sec["send_to_risky"] = send_to_risky
+        if seq_len is not None:
+            data.setdefault("writer", {})["sequence_length"] = seq_len
+        if quiet_start is not None or quiet_end is not None:
+            qh = data.setdefault("usage", {}).setdefault("quiet_hours", {})
+            if quiet_start is not None:
+                qh["start"] = quiet_start
+            if quiet_end is not None:
+                qh["end"] = quiet_end
+        # Validate before writing to disk
+        SellbirdConfig(**data)
+        cfg_path.with_name(cfg_path.name + ".bak").write_text(raw, encoding="utf-8")
+        tmp = cfg_path.with_name(cfg_path.name + ".tmp")
+        tmp.write_text(
+            yaml.safe_dump(data, default_flow_style=False, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        os.replace(tmp, cfg_path)
+    except Exception as e:
+        return _refuse(f"Couldn't save limits: {e}", 400)
+
+    return {"success": True, "message": "Limits saved."}
+
+
 @app.get("/api/prospects/{prospect_id}")
 async def get_person(prospect_id: str):
     """One person: who they are, the deal, every email, reply and text, their

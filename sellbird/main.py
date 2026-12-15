@@ -75,7 +75,9 @@ def in_quiet_hours(config: SellbirdConfig) -> bool:
     start = time.fromisoformat(qh.start)
     end = time.fromisoformat(qh.end)
 
-    if start <= end:
+    if start == end:
+        return False
+    if start < end:
         return start <= now <= end
     else:
         # Quiet hours cross midnight (e.g., 22:00 - 07:00)
@@ -357,6 +359,7 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
             if quiet and not send_only:
                 sleep_for = seconds_until_quiet_hours_end(config)
                 logger.info(f"Quiet hours. Sleeping for {sleep_for // 60} minutes.")
+                await _set_engine_phase(state, "sleeping", "Quiet hours", sleep_seconds=sleep_for)
                 # Sleep in short polled chunks rather than one multi-hour
                 # wait: found in production that a system sleep/wake cycle
                 # during a long asyncio.wait_for left the process silently
@@ -382,6 +385,7 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
                     f"Quiet hours. No cold email can go now; checking again in "
                     f"{config.usage.heartbeat_interval_minutes} minutes."
                 )
+                await _set_engine_phase(state, "sleeping", "Quiet hours", sleep_seconds=interval)
                 if await _interruptible_sleep(interval, stop_event):
                     break
                 continue
@@ -396,6 +400,7 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
                     f"Sellbird is paused: {problem} Nothing was sent or changed. "
                     f"Re-checking in {config.usage.heartbeat_interval_minutes} minutes."
                 )
+                await _set_engine_phase(state, "sleeping", "Paused", sleep_seconds=interval)
                 if await _interruptible_sleep(interval, stop_event):
                     break
                 continue
@@ -410,6 +415,7 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
                     f"({config.usage.max_daily_claude_percent}% of quota or "
                     f"{max_calls} calls). Sleeping 1h, then re-checking."
                 )
+                await _set_engine_phase(state, "sleeping", "Daily limit", sleep_seconds=3600)
                 if await _interruptible_sleep(3600, stop_event):
                     break
                 continue
