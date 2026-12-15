@@ -485,5 +485,42 @@ async def test_email_rules_save_clear_and_validation(monkeypatch, tmp_path):
     assert load_email_rules(cfg2) == ""
 
 
+@pytest.mark.asyncio
+async def test_signals_propose_moves_rejected_only_and_keeps_status_human_only(monkeypatch, tmp_path):
+    from sellbird.signals import seed_signal_catalog
+
+    db_path = tmp_path / "sellbird.db"
+    monkeypatch.setattr(dashboard, "DB_PATH", db_path)
+    state = StateManager(db_path=str(db_path))
+    await state.init_db()
+    await seed_signal_catalog(state)
+
+    # Policy check: propose allowed for agent, direct status change stays human-only
+    assert agent_policy.agent_may("POST", "/api/signals/propose") is True
+    assert agent_policy.agent_may("POST", "/api/signals/status") is False
+
+    # Set up one confirmed, one rejected, one proposed
+    assert await state.set_signal_status("NO_ONLINE_BOOKING", "confirmed") is True
+    assert await state.set_signal_status("HIRING_ROLE", "rejected") is True
+    assert await state.set_signal_status("FUNDING_ROUND", "proposed") is True
+
+    res = await dashboard.propose_signals(_make_request(
+        {"codes": ["HIRING_ROLE", "NO_ONLINE_BOOKING", "FUNDING_ROUND", "FAKE_SIGNAL"]},
+        principal="agent",
+    ))
+    assert isinstance(res, dict) and res["success"] is True
+    assert res["proposed"] == ["HIRING_ROLE"]
+    assert res["already_confirmed"] == ["NO_ONLINE_BOOKING"]
+    assert res["already_proposed"] == ["FUNDING_ROUND"]
+    assert res["unknown"] == ["FAKE_SIGNAL"]
+
+    # Confirmed signal must NOT have been downgraded; rejected signal is now proposed
+    by_code = {s["code"]: s["status"] for s in await state.get_signal_codes()}
+    assert by_code["NO_ONLINE_BOOKING"] == "confirmed"
+    assert by_code["HIRING_ROLE"] == "proposed"
+    assert by_code["FUNDING_ROUND"] == "proposed"
+
+
+
 
 

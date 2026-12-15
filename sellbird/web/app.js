@@ -2379,7 +2379,7 @@ function sendingModeCard(m) {
       'websites and replies can try to steer what it writes. The first reply after you undo an opt-out waits too.</p>' +
     '<p class="muted">Counted as yours: ' + domains + (m.booking_page ? '; your booking page ' + escHtml(m.booking_page) : '') +
       '. Add others under <code>channels.email.link_domains</code> in <code>' + escHtml(m.file) + '</code>, or ' +
-      '<button type="button" class="linklike" onclick="copyPrompt(\'Add my other websites to channels.email.link_domains in Sellbird.\')">ask your agent</button>.</p>';
+      '<button type="button" class="linklike" onclick="askSal(\'Add my other websites to channels.email.link_domains in Sellbird.\')">ask your agent</button>.</p>';
   if (auto) {
     html += '<div class="convo-actions"><span class="muted">Turning it off works at once: emails autopilot ' +
       'approved that haven’t gone out come back to the Outbox.' +
@@ -4922,7 +4922,7 @@ async function loadMentionSetup() {
       (!s.on ? ' Add <code>' + escHtml(s.key) + '</code> to <code>mentions.sources</code> in ' + file + ' to use it.' : '') + '</p></div>' +
       '<span class="tag ' + state[1] + '">' + state[0] + '</span>' +
       (s.on && !s.ready && s.needs.length ? fixBtn('Add the key', 'settings', '', 'btn-secondary') : '') +
-      (!s.on ? '<button type="button" class="btn btn-sm btn-ghost" onclick="copyPrompt(' + jsq('Turn on the ' + s.label + ' source for Sellbird mentions (add ' + s.key + ' to mentions.sources).') + ')">Ask your agent</button>' : '') + '</div>';
+      (!s.on ? '<button type="button" class="btn btn-sm btn-ghost" onclick="askSal(' + jsq('Turn on the ' + s.label + ' source for Sellbird mentions (add ' + s.key + ' to mentions.sources).') + ')">Ask your agent</button>' : '') + '</div>';
   }).join('');
   el.innerHTML = (d.last_problems ? '<div class="banner wait mode-banner">' + icon('alert') + '<div><b>The last check had a problem</b><p>' +
       escHtml(d.last_problems) + '. The other sources still ran.</p></div></div>' : '') +
@@ -6126,8 +6126,9 @@ async function loadTodayPage() {
   if (secs) { secs.dataset.ready = '1'; secs.classList.remove('pending'); }
 }
 
-const SIGNALS_PROMPT = 'Look at what I sell in Sellbird and suggest the signals that mark a good prospect for me. ' +
-  'Propose them with signals_propose so I can confirm them on the Signals screen.';
+const SIGNALS_PROMPT = 'Look at what I sell in Sellbird with sellbird_workspace(action: "company") and read the full signal catalog with sellbird_outreach(action: "signals"). ' +
+  'Recommend which signals best mark a good prospect for this workspace (and any currently confirmed ones I should turn off). ' +
+  'For any rejected catalog signals you recommend turning back on, propose them with sellbird_outreach(action: "signals_propose", codes: [...]) so I can confirm them on the Signals screen.';
 
 // The steps a person follows to finish setting up, with the next one as the
 // one primary button. Shared by Today and Set up.
@@ -6140,8 +6141,8 @@ function stepActions(c, primary) {
   if (c.id === 'signals') {
     return '<div class="step-acts">' + (c.proposed
       ? '<button type="button" class="btn btn-sm ' + main + '" onclick="goTab(\'signals\')">Review ' + plural(c.proposed, 'signal', 'signals') + '</button>' +
-        '<button type="button" class="btn btn-sm btn-ghost" onclick="copyPrompt(SIGNALS_PROMPT)">Ask for more</button>'
-      : '<button type="button" class="btn btn-sm ' + main + '" onclick="copyPrompt(SIGNALS_PROMPT)">Ask your agent to suggest signals</button>' +
+        '<button type="button" class="btn btn-sm btn-ghost" onclick="askSal(SIGNALS_PROMPT)">Ask for more</button>'
+      : '<button type="button" class="btn btn-sm ' + main + '" onclick="askSal(SIGNALS_PROMPT)">Ask your agent to suggest signals</button>' +
         '<button type="button" class="btn btn-sm btn-ghost" onclick="goTab(\'signals\')">Open Signals</button>') + '</div>';
   }
   if (c.id === 'warmup_service') return warmupServiceActions(c);

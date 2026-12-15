@@ -46,6 +46,7 @@ AGENT_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", r"/api/outbox/draft"),         # queues pending_review draft; only you approve/send
     ("POST", r"/api/outbox/[^/]+/edit"),    # rewrites a draft awaiting review; never approves
     ("GET", r"/api/signals"),
+    ("POST", r"/api/signals/propose"),      # queues rejected catalog signals for you to confirm; never confirms/rejects
     ("GET", r"/api/discover/providers"),
     ("GET", r"/api/inboxes"),
     ("POST", r"/api/discover/estimate"),   # computes a price, runs nothing
@@ -115,6 +116,7 @@ ROUTE_WORDS: tuple[tuple[str, str], ...] = (
     (r"/api/conversations", "Read replies"),
     (r"/api/outbox", "Read the Outbox"),
     (r"/api/signals", "Read signals"),
+    (r"/api/signals/propose", "Propose signals for you to confirm"),
     (r"/api/discover/providers", "Read the sources for finding businesses"),
     (r"/api/inboxes", "Read inboxes"),
     (r"/api/discover/estimate", "Price a search (runs nothing)"),

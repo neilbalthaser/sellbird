@@ -5135,6 +5135,66 @@ async def set_signals_status(request: Request):
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)
 
 
+@app.post("/api/signals/propose")
+async def propose_signals(request: Request):
+    """Queue rejected catalog signals as 'proposed' for human confirmation.
+    Never confirms, rejects, or disables already-confirmed signals."""
+    try:
+        body = await _json_body(request)
+        raw_codes = body.get("codes")
+        if isinstance(raw_codes, str):
+            raw_codes = [raw_codes]
+        elif not isinstance(raw_codes, list):
+            raw_codes = [body["code"]] if body.get("code") else []
+        codes = [str(c).strip() for c in raw_codes if str(c).strip()]
+        if not codes:
+            return JSONResponse(
+                {"success": False, "message": "Provide at least one signal code in 'codes'."},
+                status_code=400,
+            )
+
+        from sellbird.signals import seed_signal_catalog
+
+        state = _state()
+        await state.init_db()
+        await seed_signal_catalog(state)
+
+        existing = {s["code"]: s.get("status", "proposed") for s in await state.get_signal_codes()}
+        proposed, already_confirmed, already_proposed, unknown = [], [], [], []
+        for code in codes:
+            cur = existing.get(code)
+            if cur is None:
+                unknown.append(code)
+            elif cur == "confirmed":
+                already_confirmed.append(code)
+            elif cur == "proposed":
+                already_proposed.append(code)
+            else:
+                if await state.set_signal_status(code, "proposed"):
+                    proposed.append(code)
+
+        if proposed:
+            await state.log_action(
+                "signals_proposed",
+                "agent" if _who(request) == "agent" else "user",
+                {"codes": proposed},
+            )
+        return {
+            "success": True,
+            "proposed": proposed,
+            "already_confirmed": already_confirmed,
+            "already_proposed": already_proposed,
+            "unknown": unknown,
+            "message": (
+                f"Proposed {len(proposed)} signal(s) for your review on the Signals screen."
+                if proposed else
+                "No rejected signals changed; check already_confirmed, already_proposed, or unknown."
+            ),
+        }
+    except Exception as e:
+        return JSONResponse({"success": False, "message": str(e)}, status_code=500)
+
+
 COHORT_PAGE_SIZE = 50
 COHORT_MAX_PAGE_SIZE = 200
 
