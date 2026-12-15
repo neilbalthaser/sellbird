@@ -125,6 +125,7 @@ async def preview_prospect(state):
 async def preview_email(brain, state, config, entry: str) -> dict:
     """One first email written with ``entry`` as the offer. Nothing is saved."""
     from sellbird.agents.writer import Writer, _names
+    from sellbird.config import EmailRulesError, load_email_rules
     prospect = await preview_prospect(state)
     if prospect is None:
         return {"ok": False, "message": "No prospects with company facts yet. Find some companies "
@@ -133,7 +134,10 @@ async def preview_email(brain, state, config, entry: str) -> dict:
     trial.product.offer.entry = entry
     writer = Writer(brain, state, trial, None)
     writer.skills = brain.load_skills_for_agent("writer")
-    writer.email_rules = ""
+    try:
+        writer.email_rules = load_email_rules(trial)
+    except EmailRulesError as e:
+        return {"ok": False, "message": f"Your email writing rules can't be read: {e}."}
     draft = await writer._write_personal_email(prospect)
     draft = await writer._keep_to_rules(draft, step=1, names=_names(prospect)) if draft else None
     if not draft:
@@ -205,9 +209,27 @@ def _default_trained_url(config) -> str:
     return ""
 
 
+EMAIL_RULES_REL_PATH = "skills/email_rules.md"
+
+
+def _read_email_rules_text(config, root: Path) -> str:
+    raw_path = str(getattr(getattr(config, "writer", None), "email_rules", "") or "").strip()
+    if raw_path:
+        path = Path(raw_path).expanduser()
+        if not path.is_absolute():
+            path = Path(root) / path
+        try:
+            return read_user_text(path).strip()
+        except OSError:
+            return ""
+    return _skill_text(root, "email_rules").strip()
+
+
 def company_view(config, root: Path, proposed: dict | None = None, trained_url: str = "") -> dict:
     """Your company as the tab shows it: what you sell, to whom, the offer,
-    the sender, objections, and what training wrote about the product."""
+    the sender, objections, email writing rules, and what training wrote about the product."""
+    from sellbird.config import MAX_EMAIL_RULES_CHARS
+
     p, s, icp = config.product, config.persona, config.icp
     return {
         "product": {"name": p.name, "description": p.description, "pricing": p.pricing,
@@ -220,10 +242,48 @@ def company_view(config, root: Path, proposed: dict | None = None, trained_url: 
         "offer": {**offer_view(config), "proposed": proposed or None},
         "compliance": {"postal_address": _compliance(config).postal_address,
                        "opt_out_line": _compliance(config).opt_out_line},
+        "email_rules": _read_email_rules_text(config, root),
+        "email_rules_max_chars": MAX_EMAIL_RULES_CHARS,
         "knowledge": _skill_text(root, "product_knowledge"),
         "competitors": _skill_text(root, "competitive_intel"),
         "trained_url": str(trained_url or "").strip() or _default_trained_url(config),
     }
+
+
+def save_email_rules(root: Path, config_file: Path, text: str) -> str:
+    """Save or clear skills/email_rules.md and wire writer.email_rules in config_file."""
+    import os
+    from sellbird.config import MAX_EMAIL_RULES_CHARS
+
+    cleaned = str(text or "").replace("\r\n", "\n").strip()
+    if len(cleaned) > MAX_EMAIL_RULES_CHARS:
+        raise ValueError(
+            f"email writing rules are {len(cleaned):,} characters (max {MAX_EMAIL_RULES_CHARS:,})"
+        )
+    skills_dir = Path(root) / "skills"
+    skills_dir.mkdir(parents=True, exist_ok=True)
+    target = Path(root) / EMAIL_RULES_REL_PATH
+    if cleaned:
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_text(cleaned + "\n", encoding="utf-8")
+        os.replace(tmp, target)
+        config_value = EMAIL_RULES_REL_PATH
+    else:
+        target.unlink(missing_ok=True)
+        config_value = ""
+
+    raw = read_user_text(config_file)
+    data = yaml.safe_load(raw) or {}
+    writer_cfg = data.setdefault("writer", {})
+    if not isinstance(writer_cfg, dict):
+        writer_cfg = data["writer"] = {}
+    writer_cfg["email_rules"] = config_value
+    config_file.with_name(config_file.name + ".bak").write_text(raw, encoding="utf-8")
+    config_file.write_text(
+        yaml.safe_dump(data, default_flow_style=False, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    return cleaned
 
 
 def save_company_skills(root: Path, fields: dict) -> dict:

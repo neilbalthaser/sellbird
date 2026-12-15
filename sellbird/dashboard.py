@@ -1015,7 +1015,8 @@ async def get_company():
 @app.post("/api/company")
 async def save_company_route(request: Request):
     """Save one edited section of Your company to the config file or skills/."""
-    from sellbird.offer import save_company, save_company_skills
+    from sellbird.agents.writer import EMAIL_RULES_PROBLEM_KEY
+    from sellbird.offer import save_company, save_company_skills, save_email_rules
     body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
     section = str((body or {}).get("section") or "")
     fields = (body or {}).get("fields")
@@ -1025,6 +1026,17 @@ async def save_company_route(request: Request):
         if section == "skills":
             save_company_skills(PROJECT_ROOT, fields)
             return {"success": True, "message": "Saved. New drafts use this right away."}
+        if section == "email_rules":
+            saved = save_email_rules(PROJECT_ROOT, _offer_config_file(), str(fields.get("text") or ""))
+            state = _state()
+            await state.init_db()
+            await state.delete_setting(EMAIL_RULES_PROBLEM_KEY)
+            msg = (
+                "Email writing rules saved. New drafts and previews use them right away."
+                if saved else
+                "Email writing rules cleared. Sellbird will use its built-in defaults."
+            )
+            return {"success": True, "message": msg, "active": bool(saved)}
         save_company(_offer_config_file(), section, fields)
     except ValueError as e:
         return JSONResponse({"success": False, "message": f"Not saved: {e}."}, status_code=400)

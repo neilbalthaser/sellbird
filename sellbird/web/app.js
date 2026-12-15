@@ -6331,6 +6331,22 @@ async function loadCompany() {
     <div id="offer-ideas" class="offer-ideas"></div>
   </section>
 
+  <section class="card company-card" aria-labelledby="co-rules-h">
+    <div class="company-card-head">
+      <h3 id="co-rules-h">Email writing rules</h3>
+      <span class="hint">Applied to every Email 1, 2, and 3 · saved to skills/email_rules.md</span>
+    </div>
+    <p class="desc">Specify your voice, CTA phrasing and variation, how follow-ups build on Email 1, length, and things to avoid. Leave blank to use Sellbird's built-in defaults. Sellbird's factual accuracy rule and send gates always still apply.</p>
+    <div class="form-group">
+      <label class="form-label" for="co-email-rules">Rules <span class="hint" id="co-email-rules-count">${(data.email_rules || '').length.toLocaleString()} / ${(data.email_rules_max_chars || 20000).toLocaleString()}</span></label>
+      <textarea class="form-input" id="co-email-rules" rows="10" maxlength="${data.email_rules_max_chars || 20000}" oninput="updateEmailRulesCount()" placeholder="Example:&#10;- Keep emails under 90 words, peer-to-peer, polite and direct.&#10;- Vary CTA phrasing across prospects (e.g. &quot;If you would be open to 15 minutes, I could show you...&quot; or &quot;I'd like to ask for 15 minutes to show you...&quot;). Never use &quot;Grab 15 minutes&quot;.&#10;- Email 2 and 3 must build directly on Email 1's angle rather than pitching a new topic.&#10;- Don't lead with pricing; focus on the sales workflow gap.">${ce(data.email_rules || '')}</textarea>
+    </div>
+    <div class="offer-actions">
+      <button class="btn btn-primary btn-sm" onclick="saveCompanySection('email_rules')">Save rules</button>
+      <button class="btn btn-secondary btn-sm" onclick="askSalAboutEmailRules()">Ask ${escHtml(agentName())} to draft rules</button>
+    </div>
+  </section>
+
   <section class="card company-card" aria-labelledby="co-product-h">
     <div class="company-card-head"><h3 id="co-product-h">What you sell</h3></div>
     <div class="company-grid">
@@ -6464,6 +6480,8 @@ async function saveCompanySection(section, objectionsOnly) {
     if (fields.booking_url && !/^https:\/\//i.test(fields.booking_url)) { showToast('A booking link starts with https://', 'error'); return; }
   } else if (section === 'skills') {
     fields = {knowledge: v('co-k-product'), competitors: v('co-k-competitors')};
+  } else if (section === 'email_rules') {
+    fields = {text: v('co-email-rules')};
   }
   const r = await api('/api/company', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                        body: JSON.stringify({section, fields})});
@@ -6475,12 +6493,29 @@ async function saveCompanySection(section, objectionsOnly) {
         hint.textContent = (fields.company || '') + (email ? ' · ' + email : '');
       }
     }
-    if (section === 'skills') {
+    if (section === 'skills' || section === 'email_rules') {
       loadSetup();
     }
     showToast(r.message, 'success');
   }
   else showToast((r && r.message) || 'Couldn\'t save.', 'error');
+}
+
+function updateEmailRulesCount() {
+  const el = document.getElementById('co-email-rules');
+  const out = document.getElementById('co-email-rules-count');
+  if (!el || !out) return;
+  const max = Number(el.getAttribute('maxlength')) || 20000;
+  out.textContent = el.value.length.toLocaleString() + ' / ' + max.toLocaleString();
+}
+
+function askSalAboutEmailRules() {
+  askSal(
+    'Help me write or refine my Sellbird Email writing rules (skills/email_rules.md). ' +
+    'First read my current company profile and rules with sellbird_workspace(action: "company"), ' +
+    'then draft a crisp, paste-ready set of rules covering voice, varied polite CTA phrasing, ' +
+    'Email 1/2/3 sequence continuity, length, and things to avoid so I can save them in Your company.'
+  );
 }
 
 let _companyTrainTimer = null;

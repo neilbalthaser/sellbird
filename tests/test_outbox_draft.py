@@ -415,4 +415,75 @@ async def test_writer_and_state_respect_send_to_risky(tmp_path):
     assert await state.get_outbox(status="pending_review") == []
 
 
+@pytest.mark.asyncio
+async def test_email_rules_save_clear_and_validation(monkeypatch, tmp_path):
+    from sellbird.agents.writer import EMAIL_RULES_PROBLEM_KEY
+    from sellbird.config import MAX_EMAIL_RULES_CHARS, load_config, load_email_rules
+    from sellbird.offer import company_view
+
+    db_path = tmp_path / "sellbird.db"
+    cfg_path = tmp_path / "sellbird.local.yaml"
+    cfg_path.write_text(
+        "persona:\n"
+        "  name: Neil\n  company: HelloPartner.ai\n  role: Founder\n  email: neil@trysal.app\n"
+        "  linkedin: ''\n  tone: direct\n"
+        "product:\n"
+        "  name: Sal\n  description: Local AI\n  pricing: '$9.99'\n"
+        "  key_benefits: [Local]\n  objection_responses: {}\n"
+        "icp:\n"
+        "  industries: [SaaS]\n  company_size: 1-10\n  titles: [Founder]\n  geography: [US]\n"
+        "compliance:\n  postal_address: 123 Main St, Austin TX\n"
+        "brain:\n  provider: sal\nchannels:\n  email:\n    provider: sal\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(dashboard, "DB_PATH", db_path)
+    monkeypatch.setattr(dashboard, "_offer_config_file", lambda: cfg_path)
+    monkeypatch.setattr(dashboard, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr("sellbird.config.PROJECT_ROOT", tmp_path)
+
+    state = StateManager(db_path=str(db_path))
+    await state.init_db()
+    await state.set_setting(EMAIL_RULES_PROBLEM_KEY, "old broken path")
+
+    # Agent remains blocked from POST /api/company, allowed on GET /api/company
+    assert agent_policy.agent_may("POST", "/api/company") is False
+    assert agent_policy.agent_may("GET", "/api/company") is True
+
+    # 1. Saving rules writes skills/email_rules.md, wires YAML, clears stale problem, visible in company_view + load_email_rules
+    rules_text = "- Keep emails under 90 words.\n- Use polite CTA phrasing."
+    res = await dashboard.save_company_route(_make_request(
+        {"section": "email_rules", "fields": {"text": rules_text}},
+        principal="user",
+    ))
+    assert isinstance(res, dict) and res["success"] is True and res["active"] is True
+    assert (tmp_path / "skills" / "email_rules.md").read_text(encoding="utf-8").strip() == rules_text
+    assert await state.get_setting(EMAIL_RULES_PROBLEM_KEY) in (None, "")
+
+    cfg = load_config(str(cfg_path))
+    assert cfg.writer.email_rules == "skills/email_rules.md"
+    assert load_email_rules(cfg) == rules_text
+    view = company_view(cfg, tmp_path)
+    assert view["email_rules"] == rules_text
+    assert view["email_rules_max_chars"] == MAX_EMAIL_RULES_CHARS
+
+    # 2. Exceeding MAX_EMAIL_RULES_CHARS returns 400
+    too_long = await dashboard.save_company_route(_make_request(
+        {"section": "email_rules", "fields": {"text": "x" * (MAX_EMAIL_RULES_CHARS + 1)}},
+        principal="user",
+    ))
+    assert too_long.status_code == 400
+
+    # 3. Clearing rules removes file and resets writer.email_rules="" cleanly (no EmailRulesError)
+    cleared = await dashboard.save_company_route(_make_request(
+        {"section": "email_rules", "fields": {"text": "   "}},
+        principal="user",
+    ))
+    assert isinstance(cleared, dict) and cleared["success"] is True and cleared["active"] is False
+    assert not (tmp_path / "skills" / "email_rules.md").exists()
+    cfg2 = load_config(str(cfg_path))
+    assert cfg2.writer.email_rules == ""
+    assert load_email_rules(cfg2) == ""
+
+
+
 
