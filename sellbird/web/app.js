@@ -637,9 +637,13 @@ function renderScreenNav(id) {
   }
   el.innerHTML = html;
   // A way back goes above the page head; a place's views go under its answer.
-  const head = document.querySelector('#' + id + ' .section-head, #' + id + ' .person-head');
+  // Never place #screen-nav inside a dynamic body container (like #person-body)
+  // whose innerHTML gets replaced on load, or leave it trapped in a hidden tab.
+  const sec = document.getElementById(id);
+  const head = sec ? sec.querySelector(':scope > .section-head') : null;
   if (head && !s.parent && s.pill) head.after(el);
   else if (head) head.before(el);
+  else if (sec) sec.prepend(el);
 }
 
 const _scrollAt = {};   // where each screen was scrolled to, for Back
