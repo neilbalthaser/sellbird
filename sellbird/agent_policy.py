@@ -4,7 +4,8 @@ The dashboard accepts two tokens (dashboard_auth): yours, used by the
 dashboard, and the agent's, used by the MCP server (sellbird/mcp_server.py).
 With the agent's token a request may reach only the routes listed here:
 reading, estimating a cost, pausing sending, suggesting, previewing and
-proposing a first-email offer for you to confirm, moving a person's stage
+proposing a first-email offer for you to confirm, drafting or rewriting a
+pending_review Outbox email (never approving), moving a person's stage
 and recording a booked meeting (which can only stop email, never send it). Everything else, every
 approval, setting, key, purchase, resume or deletion, is yours alone and
 answers 403 to the agent.
@@ -43,6 +44,7 @@ AGENT_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", r"/api/conversations"),
     ("GET", r"/api/outbox"),
     ("POST", r"/api/outbox/draft"),         # queues pending_review draft; only you approve/send
+    ("POST", r"/api/outbox/[^/]+/edit"),    # rewrites a draft awaiting review; never approves
     ("GET", r"/api/signals"),
     ("GET", r"/api/discover/providers"),
     ("GET", r"/api/inboxes"),
@@ -142,6 +144,7 @@ ROUTE_WORDS: tuple[tuple[str, str], ...] = (
     (r"/api/recommended", "Read the recommended services"),
     (r"/api/suite", "Read everything Sellbird does, and what is on"),
     (r"/api/outbox/draft", "Queue an email or reply draft in the Outbox for your approval"),
+    (r"/api/outbox/[^/]+/edit", "Rewrite a draft awaiting your approval"),
     (r"/api/campaigns/[^/]+/report", "Read one campaign's numbers"),
     (r"/api/pane/code", "Make a one-use link to open the dashboard in its browser pane"),
     (r"/api/navigate", "Show a page in the dashboard tab you have open"),

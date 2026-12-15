@@ -48,6 +48,10 @@ REVIEW_NEXT_REPLY_KEY = "review_next_reply:"
 # Outbox error prefix for an email autopilot held for a human (gate.
 # autopilot_review): approve-all skips these, they're approved one by one.
 HELD_FOR_REVIEW = "held for your review: "
+# Distinct held-for-review reason for agent-revised drafts: still skipped by
+# approve-all, while Outbox renders a friendly "Revised by Sal" banner instead
+# of the prompt-injection warning.
+AGENT_REVISED = HELD_FOR_REVIEW + "revised by your agent"
 # Set while the heartbeat holds sending because replies couldn't all be read
 # (JSON: since, last_seen, reason), so Today and `sellbird status` can say so.
 SENDS_HELD_KEY = "sends_held"
@@ -2190,21 +2194,103 @@ class StateManager:
             await db.commit()
             return cursor.rowcount
 
-    async def edit_outbox_draft(self, item_id: str, subject: str, body: str) -> int:
+    async def edit_outbox_draft(
+        self,
+        item_id: str,
+        subject: str,
+        body: str,
+        *,
+        expected_updated_at: str | None = None,
+        error: str | None = None,
+    ) -> int:
         """Rewrite a draft's subject and body — only while it awaits review.
 
         Atomic on status, like approve: an item already approved, sent or
         rejected is never changed. Editing never approves; that stays a
-        separate, explicit step. Returns the number of rows changed (0/1).
+        separate, explicit step. When ``expected_updated_at`` is given, the
+        update also requires ``updated_at`` to match (stale-edit guard). When
+        ``error`` is given, it is written atomically in the same UPDATE.
+        Returns the number of rows changed (0/1).
         """
+        sets = ["subject = ?", "body = ?", "updated_at = ?"]
+        params: list = [subject, body, _utcnow().isoformat()]
+        if error is not None:
+            sets.append("error = ?")
+            params.append(error)
+        where = ["id = ?", "status = 'pending_review'"]
+        params.append(item_id)
+        if expected_updated_at is not None:
+            where.append("COALESCE(updated_at, '') = ?")
+            params.append(expected_updated_at)
+        sql = f"UPDATE outbox SET {', '.join(sets)} WHERE {' AND '.join(where)}"
         async with self._connect() as db:
-            cursor = await db.execute(
-                "UPDATE outbox SET subject = ?, body = ?, updated_at = ? "
-                "WHERE id = ? AND status = 'pending_review'",
-                (subject, body, _utcnow().isoformat(), item_id),
-            )
+            cursor = await db.execute(sql, tuple(params))
             await db.commit()
             return cursor.rowcount
+
+    async def clear_pending_drafts(self) -> dict:
+        """Discard all pending_review drafts so Writer re-drafts with the current offer.
+
+        Approved, sending, and sent emails (and their prospects/campaigns) are
+        never touched. Affected queued prospects return to 'new', and any
+        now-empty draft campaigns are removed. Runs in a single transaction.
+        """
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT DISTINCT prospect_id FROM outbox "
+                "WHERE status IN ('approved', 'sending', 'sent') AND prospect_id != ''"
+            ) as cur:
+                keep_prospects = {r["prospect_id"] for r in await cur.fetchall()}
+            async with db.execute(
+                "SELECT DISTINCT campaign_id FROM outbox "
+                "WHERE status IN ('approved', 'sending', 'sent') AND campaign_id != ''"
+            ) as cur:
+                keep_campaigns = {r["campaign_id"] for r in await cur.fetchall()}
+
+            async with db.execute(
+                "SELECT prospect_id FROM outbox WHERE status = 'pending_review'"
+            ) as cur:
+                pending_prospects = {
+                    r["prospect_id"]
+                    for r in await cur.fetchall()
+                    if r["prospect_id"] and r["prospect_id"] not in keep_prospects
+                }
+
+            del_cur = await db.execute("DELETE FROM outbox WHERE status = 'pending_review'")
+            drafts_deleted = del_cur.rowcount
+
+            prospects_reset = 0
+            now = _utcnow().isoformat()
+            for pid in pending_prospects:
+                u_cur = await db.execute(
+                    "UPDATE prospects SET status = 'new', updated_at = ? "
+                    "WHERE id = ? AND status = 'queued'",
+                    (now, pid),
+                )
+                prospects_reset += u_cur.rowcount
+
+            campaigns_deleted = 0
+            async with db.execute("SELECT id FROM campaigns WHERE status = 'draft'") as cur:
+                draft_camps = [r["id"] for r in await cur.fetchall()]
+            for cid in draft_camps:
+                if cid in keep_campaigns:
+                    continue
+                async with db.execute(
+                    "SELECT COUNT(*) AS n FROM outbox WHERE campaign_id = ?", (cid,)
+                ) as cur:
+                    rem = (await cur.fetchone())["n"]
+                if rem == 0:
+                    await db.execute("DELETE FROM campaign_mailboxes WHERE campaign_id = ?", (cid,))
+                    await db.execute("DELETE FROM campaigns WHERE id = ?", (cid,))
+                    campaigns_deleted += 1
+
+            await db.commit()
+            return {
+                "drafts": drafts_deleted,
+                "campaigns": campaigns_deleted,
+                "prospects": prospects_reset,
+            }
 
     async def restore_hand_cancelled_outbox(self, prospect_id: str, reason: str) -> int:
         """Undo a cancel made with `reason`: those items go back for review.

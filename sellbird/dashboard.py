@@ -3477,7 +3477,8 @@ async def outbox_edit(item_id: str, request: Request):
         # would block is refused now, while the reviewer can still fix it,
         # instead of failing quietly at send time. Content rules only: the
         # recipient isn't something an edit can change.
-        from sellbird.gate import pre_send_check
+        from sellbird.gate import autopilot_review, pre_send_check
+        from sellbird.state import AGENT_REVISED, HELD_FOR_REVIEW
         checked = text
         footer = _compliance_view()["footer"]
         if item.get("kind") == "sequence" and footer and not text.rstrip().endswith(footer):
@@ -3499,17 +3500,74 @@ async def outbox_edit(item_id: str, request: Request):
                                  "message": "The sender would have blocked this: "
                                             + "; ".join(gate.reasons)},
                                 status_code=400)
-        if not await state.edit_outbox_draft(item_id, subject, text):
+
+        principal = getattr(getattr(request, "state", None), "principal", "")
+        is_agent = principal == "agent"
+        expected_updated_at = body.get("expected_updated_at")
+        if expected_updated_at is not None:
+            expected_updated_at = str(expected_updated_at)
+
+        new_error: str | None = None
+        if is_agent:
+            try:
+                from sellbird.config import load_config
+                cfg = load_config()
+            except Exception:
+                cfg = None
+            held = autopilot_review(subject, text, cfg, root=PROJECT_ROOT,
+                                    recipient=item.get("to_email") or "") if cfg else []
+            if held:
+                new_error = (HELD_FOR_REVIEW + "; ".join(held))[:300]
+            else:
+                new_error = AGENT_REVISED
+        elif item.get("error") == AGENT_REVISED:
+            new_error = ""
+
+        changed = await state.edit_outbox_draft(
+            item_id,
+            subject,
+            text,
+            expected_updated_at=expected_updated_at,
+            error=new_error,
+        )
+        if not changed:
+            if expected_updated_at is not None:
+                latest = await state.get_outbox_item(item_id)
+                if latest and latest.get("status") == "pending_review":
+                    return JSONResponse(
+                        {"success": False,
+                         "message": "This draft changed since you opened it. Reload to see the latest version."},
+                        status_code=409,
+                    )
             return JSONResponse({"success": False,
                                  "message": "Only drafts awaiting review can be edited."},
                                 status_code=409)
-        await state.log_action("outbox_edited", "dashboard", {
-            "outbox_id": item_id, "to_email": item.get("to_email", ""),
-            "old_subject": item.get("subject", ""), "old_body": item.get("body", ""),
-        })
-        return {"success": True}
+        await state.log_action(
+            "outbox_edited",
+            "agent" if is_agent else "dashboard",
+            {
+                "outbox_id": item_id,
+                "to": item.get("to_email", ""),
+                "to_email": item.get("to_email", ""),
+                "old_subject": item.get("subject", ""),
+                "old_body": item.get("body", ""),
+            },
+        )
+        return {"success": True, "id": item_id, "status": "pending_review"}
     except Exception as e:
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)
+
+
+@app.post("/api/outbox/clear-pending")
+async def outbox_clear_pending(request: Request):
+    """Discard all pending_review drafts so Writer re-drafts with the current offer (human-only)."""
+    if getattr(getattr(request, "state", None), "principal", "") == "agent":
+        return _refuse("Clearing pending drafts requires your click.", 403)
+    state = _state()
+    await state.init_db()
+    counts = await state.clear_pending_drafts()
+    await state.log_action("outbox_cleared", "dashboard", counts)
+    return {"success": True, **counts}
 
 
 # A hand send is only offered to someone Sellbird could still email: never to

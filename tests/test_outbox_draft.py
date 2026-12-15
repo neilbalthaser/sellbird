@@ -126,3 +126,168 @@ def test_agent_policy_blocks_pane_code_escalation():
     assert ("POST", r"/api/pane/code") not in agent_policy.AGENT_ROUTES
     assert agent_policy.agent_may("POST", "/api/pane/code") is False
     assert agent_policy.agent_may("POST", "/api/outbox/draft") is True
+    assert agent_policy.agent_may("POST", "/api/outbox/abc123/edit") is True
+    assert agent_policy.agent_may("POST", "/api/outbox/clear-pending") is False
+
+
+@pytest.mark.asyncio
+async def test_agent_outbox_edit_in_place_stale_guard_and_approve_all_hold(monkeypatch, tmp_path):
+    from sellbird.state import AGENT_REVISED
+
+    db_path = tmp_path / "sellbird.db"
+    cfg_path = tmp_path / "sellbird.local.yaml"
+    cfg_path.write_text(
+        "persona:\n"
+        "  name: Neil\n  company: HelloPartner.ai\n  role: Founder\n  email: neil@tryhp.com\n"
+        "  linkedin: ''\n  tone: direct\n"
+        "product:\n"
+        "  name: Sal\n  description: Local AI\n  pricing: '$9.99'\n"
+        "  key_benefits: [Local]\n  objection_responses: {}\n"
+        "icp:\n"
+        "  industries: [SaaS]\n  company_size: 1-10\n  titles: [Founder]\n  geography: [US]\n"
+        "compliance:\n  postal_address: 123 Main St, Austin TX\n"
+        "brain:\n  provider: sal\nchannels:\n  email:\n    provider: sal\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(dashboard, "DB_PATH", db_path)
+    monkeypatch.setattr(dashboard, "_resolve_config_file", lambda: cfg_path)
+    monkeypatch.setattr(dashboard, "PROJECT_ROOT", tmp_path)
+
+    state = StateManager(db_path=str(db_path))
+    await state.init_db()
+    p = Prospect(first_name="Alec", last_name="Lynch", company="DesignCrowd",
+                 email="alec@designcrowd.example", email_status="verified", status="queued")
+    p.id = await state.add_prospect(p)
+
+    item_id = await state.add_outbox_item(
+        campaign_id="camp-1",
+        prospect_id=p.id,
+        to_email=p.email,
+        subject="your design tools",
+        body="Hi Alec,\n\nDesignCrowd runs lean. Would a 15-minute walkthrough help?\n\nNeil",
+        step=1,
+        send_at="2026-12-15T16:00:00Z",
+        status="pending_review",
+    )
+    initial = await state.get_outbox_item(item_id)
+    original_updated_at = initial["updated_at"]
+
+    # 1. Agent edits pending_review draft -> succeeds, stays pending_review, stamped AGENT_REVISED
+    resp = await dashboard.outbox_edit(item_id, _make_request({
+        "subject": "designcrowd sales workflow",
+        "body": "Hi Alec,\n\nDesignCrowd runs lean with no dedicated sales team. Fifteen minutes to see how Sal handles outreach locally?\n\nNeil",
+    }, principal="agent"))
+    assert isinstance(resp, dict) and resp["success"] is True
+    assert resp["status"] == "pending_review"
+
+    updated = await state.get_outbox_item(item_id)
+    assert updated["status"] == "pending_review"
+    assert updated["subject"] == "designcrowd sales workflow"
+    assert updated["error"] == AGENT_REVISED
+
+    # Logged under agent="agent"
+    import sqlite3
+    with sqlite3.connect(str(db_path)) as con:
+        act_rows = con.execute("SELECT action_type, agent FROM actions").fetchall()
+    assert ("outbox_edited", "agent") in act_rows
+
+    # 2. Approve-all skips AGENT_REVISED draft
+    assert await state.approve_outbox() == 0
+    assert (await state.get_outbox_item(item_id))["status"] == "pending_review"
+
+    # 3. Stale human save using old updated_at -> 409 conflict
+    stale = await dashboard.outbox_edit(item_id, _make_request({
+        "subject": "stale subject",
+        "body": "Hi Alec,\n\nDesignCrowd stale edit body here.\n\nNeil",
+        "expected_updated_at": original_updated_at,
+    }, principal="pane"))
+    assert stale.status_code == 409
+    assert "changed since you opened it" in stale.body.decode("utf-8").lower()
+
+    # 4. Style violation still refused with 400 (em-dash rejected by email_style)
+    bad_style = await dashboard.outbox_edit(item_id, _make_request({
+        "subject": "designcrowd workflow",
+        "body": "Hi Alec,\n\nDesignCrowd — runs lean without a sales team.\n\nNeil",
+    }, principal="agent"))
+    assert bad_style.status_code == 400
+
+    # 5. Reply draft preserves original subject on agent edit
+    reply_id = await state.add_outbox_item(
+        campaign_id="camp-1",
+        prospect_id=p.id,
+        to_email=p.email,
+        subject="Re: Original Thread",
+        body="Thanks Alec, happy to chat.",
+        step=0,
+        kind="reply",
+        send_at="2026-12-15T16:00:00Z",
+        status="pending_review",
+    )
+    rep_res = await dashboard.outbox_edit(reply_id, _make_request({
+        "subject": "Hijacked Subject",
+        "body": "Hi Alec, Thursday at 2pm works well for a quick call.",
+    }, principal="agent"))
+    assert isinstance(rep_res, dict) and rep_res["success"] is True
+    assert (await state.get_outbox_item(reply_id))["subject"] == "Re: Original Thread"
+
+    # 6. Individual approval works; editing approved draft returns 409
+    assert await state.approve_outbox(item_id) == 1
+    assert (await state.get_outbox_item(item_id))["status"] == "approved"
+    locked = await dashboard.outbox_edit(item_id, _make_request({
+        "subject": "too late",
+        "body": "Hi Alec,\n\nDesignCrowd cannot edit approved drafts.\n\nNeil",
+    }, principal="agent"))
+    assert locked.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_clear_pending_drafts_preserves_approved_and_blocks_agent(monkeypatch, tmp_path):
+    from sellbird.models import Campaign
+
+    db_path = tmp_path / "sellbird.db"
+    monkeypatch.setattr(dashboard, "DB_PATH", db_path)
+    state = StateManager(db_path=str(db_path))
+    await state.init_db()
+
+    p_keep = Prospect(first_name="Alec", last_name="Lynch", email="alec@designcrowd.example",
+                      email_status="verified", status="queued")
+    p_keep.id = await state.add_prospect(p_keep)
+    p_reset = Prospect(first_name="Matt", last_name="Smith", email="matt@revnu.example",
+                       email_status="verified", status="queued")
+    p_reset.id = await state.add_prospect(p_reset)
+
+    c_keep = Campaign(id="camp-keep", name="keep-camp", status="draft", prospect_ids=[p_keep.id])
+    c_keep.id = await state.add_campaign(c_keep)
+    c_drop = Campaign(id="camp-drop", name="drop-camp", status="draft", prospect_ids=[p_reset.id])
+    c_drop.id = await state.add_campaign(c_drop)
+
+    keep_id = await state.add_outbox_item(
+        campaign_id=c_keep.id, prospect_id=p_keep.id, to_email=p_keep.email,
+        subject="approved subject", body="Approved body", step=1,
+        send_at="2026-12-15T16:00:00Z", status="approved",
+    )
+    await state.add_outbox_item(
+        campaign_id=c_drop.id, prospect_id=p_reset.id, to_email=p_reset.email,
+        subject="pending subject", body="Pending body", step=1,
+        send_at="2026-12-15T16:00:00Z", status="pending_review",
+    )
+
+    # Agent refused with 403
+    agent_resp = await dashboard.outbox_clear_pending(_make_request({}, principal="agent"))
+    assert agent_resp.status_code == 403
+
+    # Human succeeds: deletes only pending_review, resets p_reset to new, drops empty c_drop, keeps approved
+    human_resp = await dashboard.outbox_clear_pending(_make_request({}, principal="pane"))
+    assert isinstance(human_resp, dict) and human_resp["success"] is True
+    assert human_resp["drafts"] == 1
+    assert human_resp["prospects"] == 1
+    assert human_resp["campaigns"] == 1
+
+    assert await state.get_outbox_item(keep_id) is not None
+    assert await state.get_outbox(status="pending_review") == []
+    assert (await state.get_prospect(p_keep.id)).status == "queued"
+    assert (await state.get_prospect(p_reset.id)).status == "new"
+    remaining_camps = {c.id for c in await state.get_campaigns_by_status("draft")}
+    assert c_keep.id in remaining_camps
+    assert c_drop.id not in remaining_camps
+

@@ -333,6 +333,20 @@ async function copyPrompt(text) {
   showToast(ok ? 'Copied a prompt. Paste it to ' + agentName() + '.' : 'Couldn\'t copy. The prompt: ' + text, ok ? 'success' : 'info');
 }
 
+// Handoff directly into Sal's chat composer when running inside Sal; fall back
+// to clipboard copy in standalone browsers. Only used for actions Sal can execute.
+async function askSal(text) {
+  try {
+    const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.salPrompt;
+    if (h && typeof h.postMessage === 'function') {
+      h.postMessage(text);
+      showToast('Ready in Sal\'s chat box.', 'success');
+      return;
+    }
+  } catch {}
+  await copyPrompt(text);
+}
+
 // A segmented meter, 0-100.
 function meterHtml(pct, segments) {
   const n = segments || 10;
@@ -385,7 +399,8 @@ function actionText(a) {
     case 'bounce': return 'Email to ' + who + ' bounced';
     case 'manual_send': return 'You marked a contact as emailed by hand';
     case 'manual_send_undone': return 'You undid a hand-sent mark';
-    case 'outbox_edited': return 'You edited a draft';
+    case 'outbox_edited': return (a.agent === 'agent' ? 'Rewrote a draft' : 'You edited a draft') + (who ? ' to ' + who : '');
+    case 'outbox_cleared': return 'You cleared ' + n(d.drafts || 0, 'pending draft', 'pending drafts') + ' for re-drafting';
     case 'stage_change': return (d.by === 'sellbird' ? 'Moved ' : (d.by === 'agent' ? 'Your agent moved ' : 'You moved ')) +
       (who || 'someone') + ' to ' + escHtml(String(d.to || '').replace(/_/g, ' ')) + (d.reason ? ' · ' + escHtml(d.reason) : '');
     case 'lead_added': return (d.via === 'agent' ? 'Your agent added a lead' : d.via === 'form_email' ? 'A form email became a lead'
@@ -2439,13 +2454,15 @@ function renderDraft(it) {
   const parts = String(name).split(/[\s@.]+/);
   const open = _desk.open === it.id;
   const held = heldReason(it);
+  const agentRevised = /^revised by your agent/i.test(held);
   const editing = _desk.editing === it.id;
   const why = draftWhy(it);
   const first = String(c.contact || '').split(' ')[0] || 'this person';
   const unsaved = (editing && _desk.unsaved) || {subject: it.subject || '', body: it.body || ''};
   const fixedSubject = it.kind === 'reply' ? ' readonly title="A reply keeps its subject so it stays in the thread"' : '';
   const added = it.kind === 'sequence' && !(it.body || '').trimEnd().endsWith(_desk.footer) ? _desk.footer : '';
-  const kind = held ? '<span class="tag t-bad" title="Sellbird held this instead of sending it">Held</span>'
+  const kind = agentRevised ? '<span class="tag accent" title="Sal revised this at your request">Revised by Sal</span>'
+    : held ? '<span class="tag t-bad" title="Sellbird held this instead of sending it">Held</span>'
     : '<span class="tag">' + (it.kind === 'reply' ? 'Reply' : 'Email ' + escHtml(String(it.step || 1))) + '</span>';
   const draft = editing
     ? '<input id="desk-subject" class="desk-edit-subject" aria-label="Subject" value="' + escHtml(unsaved.subject) + '"' +
@@ -2473,7 +2490,9 @@ function renderDraft(it) {
       '<div class="agentnote">' + SPARK_SVG + '<div><b>Why ' + escHtml(first) + ':</b> ' +
         (why.text ? escHtml(why.text) : 'no reason was recorded for this one, so check their site before you approve.') +
         (why.role ? ' ' + escHtml(why.role) + '.' : '') + '</div></div>' +
-      (held ? '<div class="banner wait">' + icon('alert') + '<div><b>Sellbird held this instead of sending it</b>' +
+      (agentRevised ? '<div class="banner info">' + SPARK_SVG + '<div><b>Revised by Sal</b>' +
+        '<p>Sal revised this at your request. Read it before approving.</p></div></div>'
+        : held ? '<div class="banner wait">' + icon('alert') + '<div><b>Sellbird held this instead of sending it</b>' +
         '<p>' + escHtml(held) + '. Read it first: text from a website or an email can try to steer what Sellbird writes.</p></div></div>' : '') +
       '<p class="draft-to">To ' + escHtml(it.to_email) + ' · sends ' + escHtml(formatDate(it.send_at)) + '</p>' +
       draft + (added ? '<div class="desk-footer" title="Added when it sends">' + escHtml(added) + '</div>' : '') +
@@ -2487,6 +2506,8 @@ function renderDesk(items) {
   return '<section class="sec"><h2>Drafts' + (_desk.total > items.length
       ? ' <span class="hint" style="margin-left:0">the first ' + items.length + ' of ' + _desk.total + '</span>' : '') +
     ' <span class="h-right">' + onlyYou() +
+      (_desk.total > 0 ? '<button class="btn btn-secondary btn-sm" onclick="outboxClearPending()" ' +
+        'title="Discard pending drafts and return prospects to New so Sellbird re-drafts with your current offer">Clear &amp; re-draft</button>' : '') +
       (free && !_desk.paused ? '<button class="btn btn-primary btn-sm" onclick="outboxApproveAll()" ' +
         'title="Emails Sellbird held are left for you to approve one by one">Approve all ' + free + '</button>' : '') +
     '</span></h2><div class="drafts">' + items.map(renderDraft).join('') + '</div>' +
@@ -2524,13 +2545,47 @@ function askAboutDraft(id) {
   const it = _desk.items.find(x => x.id === id);
   if (!it) return;
   const c = it.context || {};
-  copyPrompt('In Sellbird, rewrite the draft to ' + (c.contact || it.to_email) + (c.company ? ' at ' + c.company : '') +
-    ' (outbox id ' + id + '). Keep the reason it found, keep it short, and leave it waiting for my approval.');
+  const who = c.contact && it.to_email && c.contact !== it.to_email
+    ? c.contact + ' <' + it.to_email + '>'
+    : (c.contact || it.to_email || 'this prospect');
+  const ids = ['outbox_id: ' + id];
+  if (it.prospect_id) ids.push('prospect_id: ' + it.prospect_id);
+  askSal(
+    'Rewrite the draft to ' + who + (c.company ? ' at ' + c.company : '') +
+    ' (' + ids.join(', ') + '). ' +
+    'Read the full draft with sellbird_workspace(action: "outbox", outbox_id: "' + id + '"), ' +
+    'keep the finding it spotted, make it crisp, and save the revision in place with ' +
+    'sellbird_outreach(action: "edit_draft", outbox_id: "' + id + '") leaving it awaiting my approval.'
+  );
+}
+
+async function outboxClearPending() {
+  if (deskBusy()) return;
+  const count = _desk.total || _desk.items.length;
+  if (!count) return;
+  const ok = confirm(
+    'Discard ' + count + ' draft' + (count === 1 ? '' : 's') + ' awaiting approval?\n\n' +
+    'Approved and sent emails are kept. Those people go back to New, and Sellbird writes fresh drafts with your current offer on its next cycle.'
+  );
+  if (!ok) return;
+  const data = await api('/api/outbox/clear-pending', {method: 'POST'});
+  if (data && data.success) {
+    showToast(
+      'Cleared ' + (data.drafts || 0) + ' pending draft' + (data.drafts === 1 ? '' : 's') +
+      ' (' + (data.prospects || 0) + ' returned to New).',
+      'success'
+    );
+    loadOutbox();
+  } else {
+    showToast(failMsg(data, 'Could not clear pending drafts.'), 'error');
+  }
 }
 
 function deskEdit(id) {
   _desk.editing = id;
   _desk.unsaved = null;
+  const it = id ? _desk.items.find(x => x.id === id) : null;
+  _desk.editingUpdatedAt = (it && it.updated_at) || null;
   if (id) _desk.open = id;
   paintDesk();
   if (id) document.getElementById('desk-body').focus();
@@ -2556,22 +2611,35 @@ async function deskSave(id) {
   const subject = document.getElementById('desk-subject').value.trim();
   const body = document.getElementById('desk-body').value.trim();
   if (!subject || !body) { showToast('Subject and body are both required.', 'error'); return; }
+  const payload = {subject: subject, body: body};
+  if (_desk.editingUpdatedAt !== null && _desk.editingUpdatedAt !== undefined) {
+    payload.expected_updated_at = _desk.editingUpdatedAt;
+  }
   let data = null;
+  let status = 0;
   try {
     const r = await authFetch('/api/outbox/' + encodeURIComponent(id) + '/edit', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({subject: subject, body: body}),
+      body: JSON.stringify(payload),
     });
     if (await lockIfRefused(r)) return;
+    status = r.status;
     data = await r.json();
   } catch {}
   if (data && data.success) {
     _desk.editing = null;
     _desk.unsaved = null;
+    _desk.editingUpdatedAt = null;
     showToast('Saved. Still waiting for your approval.', 'success');
     loadOutbox();
   } else {
     showToast((data && data.message) || 'Save failed.', 'error');
+    if (status === 409) {
+      _desk.editing = null;
+      _desk.unsaved = null;
+      _desk.editingUpdatedAt = null;
+      loadOutbox();
+    }
   }
 }
 
