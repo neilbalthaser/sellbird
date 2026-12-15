@@ -2567,8 +2567,12 @@ function askAboutDraft(id) {
     : (c.contact || it.to_email || 'this prospect');
   const ids = ['outbox_id: ' + id];
   if (it.prospect_id) ids.push('prospect_id: ' + it.prospect_id);
+  const stepNum = Number(it.step || 1);
+  const draftKind = it.kind === 'reply' ? 'the reply draft'
+    : stepNum > 1 ? 'Email ' + stepNum + ' (follow-up)'
+    : 'Email 1';
   askSal(
-    'Rewrite the draft to ' + who + (c.company ? ' at ' + c.company : '') +
+    'Rewrite ' + draftKind + ' to ' + who + (c.company ? ' at ' + c.company : '') +
     ' (' + ids.join(', ') + '). ' +
     'Read the full draft with sellbird_workspace(action: "outbox", outbox_id: "' + id + '"), ' +
     'keep the finding it spotted, make it crisp, and save the revision in place with ' +
