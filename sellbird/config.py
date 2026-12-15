@@ -13,7 +13,7 @@ from typing import Iterator
 import yaml
 
 from sellbird.textio import read_user_text
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 from pydantic import (
     BaseModel, Field, PrivateAttr, TypeAdapter, ValidationError, field_validator, model_validator,
 )
@@ -1069,34 +1069,56 @@ def load_brain_config(config_path: str | None = None) -> BrainConfig:
 
 
 def load_env() -> EnvConfig:
-    """Load environment variables from the active workspace's .env file."""
-    load_dotenv(PROJECT_ROOT / ".env")
+    """Load environment variables from the active workspace's .env file.
+
+    Workspace `.env` values take precedence over ambient process environment
+    variables so one workspace's keys cannot be shadowed by parent-shell env.
+    Keys absent from `.env` still fall back to `os.environ`.
+    """
+    from sellbird import paths as _paths
+    from sellbird.workspace_home import _HOME, current_home
+
+    if _HOME.get() is not None:
+        env_file = current_home().env_file
+    elif PROJECT_ROOT != _paths.PROJECT_ROOT:
+        env_file = PROJECT_ROOT / ".env"
+    else:
+        env_file = current_home().env_file
+
+    file_values = dotenv_values(env_file) if env_file.is_file() else {}
+
+    def _get(name: str, default: str = "") -> str:
+        val = file_values.get(name)
+        if val is not None:
+            return str(val).strip()
+        return os.getenv(name, default).strip()
+
     env = EnvConfig(
-        instantly_api_key=os.getenv("INSTANTLY_API_KEY", "").strip(),
-        dataforseo_login=os.getenv("DATAFORSEO_LOGIN", "").strip(),
-        dataforseo_password=os.getenv("DATAFORSEO_PASSWORD", "").strip(),
-        dataforseo_sandbox=os.getenv("DATAFORSEO_SANDBOX", "").strip(),
-        linkedin_email=os.getenv("LINKEDIN_EMAIL", "").strip(),
-        linkedin_password=os.getenv("LINKEDIN_PASSWORD", "").strip(),
-        hunter_api_key=os.getenv("HUNTER_API_KEY", "").strip(),
-        serper_api_key=os.getenv("SERPER_API_KEY", "").strip(),
-        scavio_api_key=os.getenv("SCAVIO_API_KEY", "").strip(),
-        tinyfish_api_key=os.getenv("TINYFISH_API_KEY", "").strip(),
-        reoon_api_key=os.getenv("REOON_API_KEY", "").strip(),
-        zerobounce_api_key=os.getenv("ZEROBOUNCE_API_KEY", "").strip(),
-        gmail_client_id=os.getenv("GMAIL_CLIENT_ID", "").strip(),
-        gmail_client_secret=os.getenv("GMAIL_CLIENT_SECRET", "").strip(),
-        smtp_host=os.getenv("SMTP_HOST", "").strip(),
-        smtp_port=int(os.getenv("SMTP_PORT", "587").strip() or 587),
-        smtp_username=os.getenv("SMTP_USERNAME", "").strip(),
-        smtp_password=os.getenv("SMTP_PASSWORD", "").strip(),
-        imap_host=os.getenv("IMAP_HOST", "").strip(),
-        imap_port=int(os.getenv("IMAP_PORT", "993").strip() or 993),
-        imap_username=os.getenv("IMAP_USERNAME", "").strip(),
-        imap_password=os.getenv("IMAP_PASSWORD", "").strip(),
-        m365_client_id=os.getenv("M365_CLIENT_ID", "").strip(),
-        m365_tenant_id=os.getenv("M365_TENANT_ID", "").strip(),
-        precleared_api_key=os.getenv("PRECLEARED_API_KEY", "").strip(),
+        instantly_api_key=_get("INSTANTLY_API_KEY"),
+        dataforseo_login=_get("DATAFORSEO_LOGIN"),
+        dataforseo_password=_get("DATAFORSEO_PASSWORD"),
+        dataforseo_sandbox=_get("DATAFORSEO_SANDBOX"),
+        linkedin_email=_get("LINKEDIN_EMAIL"),
+        linkedin_password=_get("LINKEDIN_PASSWORD"),
+        hunter_api_key=_get("HUNTER_API_KEY"),
+        serper_api_key=_get("SERPER_API_KEY"),
+        scavio_api_key=_get("SCAVIO_API_KEY"),
+        tinyfish_api_key=_get("TINYFISH_API_KEY"),
+        reoon_api_key=_get("REOON_API_KEY"),
+        zerobounce_api_key=_get("ZEROBOUNCE_API_KEY"),
+        gmail_client_id=_get("GMAIL_CLIENT_ID"),
+        gmail_client_secret=_get("GMAIL_CLIENT_SECRET"),
+        smtp_host=_get("SMTP_HOST"),
+        smtp_port=int(_get("SMTP_PORT", "587") or 587),
+        smtp_username=_get("SMTP_USERNAME"),
+        smtp_password=_get("SMTP_PASSWORD"),
+        imap_host=_get("IMAP_HOST"),
+        imap_port=int(_get("IMAP_PORT", "993") or 993),
+        imap_username=_get("IMAP_USERNAME"),
+        imap_password=_get("IMAP_PASSWORD"),
+        m365_client_id=_get("M365_CLIENT_ID"),
+        m365_tenant_id=_get("M365_TENANT_ID"),
+        precleared_api_key=_get("PRECLEARED_API_KEY"),
     )
     return env
 

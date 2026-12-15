@@ -230,7 +230,14 @@ class Writer:
         if not current_home().hosted:
             try:
                 from sellbird.config import load_config
-                self.config.product.offer = load_config().product.offer
+                source_path = getattr(self.config, "_source_path", None)
+                if source_path:
+                    fresh = load_config(source_path)
+                    self.config.product.offer = fresh.product.offer
+                    self.config.writer.email_rules = fresh.writer.email_rules
+                    self.config.channels.email.send_to_risky = fresh.channels.email.send_to_risky
+                else:
+                    self.config.product.offer = load_config().product.offer
             except Exception:
                 pass
         try:

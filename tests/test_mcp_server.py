@@ -154,14 +154,15 @@ def test_the_allowlist_is_reads_estimates_pause_and_offer_proposals_only():
                      # A social post is a draft the user approves; "posted" only records one
                      # they approved. Sellbird posts nothing.
                      "/api/social/posts", "/api/social/posts/[^/]+/posted",
-                     # A one-use sign-in link for the agent's browser pane: never the token.
-                     "/api/pane/code",
+                     # Email drafts and signal proposals wait for human approval; nothing sends.
+                     "/api/outbox/draft", "/api/outbox/[^/]+/edit", "/api/signals/propose",
                      # Which page a dashboard tab you have open shows. Nothing else changes.
                      "/api/navigate",
                      # A card's pass: it too can only switch the page of an open tab.
                      "/api/navigate/pass")
     for method, pattern in agent_policy.AGENT_ROUTES:
         assert method == "GET" or pattern in allowed_posts
+    assert not agent_policy.agent_may("POST", "/api/pane/code")
     assert not agent_policy.agent_may("POST", "/api/offer")
     assert not agent_policy.agent_may("POST", "/api/company")
     assert not agent_policy.agent_may("DELETE", "/api/offer/propose")

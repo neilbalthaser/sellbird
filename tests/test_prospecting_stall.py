@@ -40,9 +40,12 @@ async def test_summary_counts_only_prospects_the_writer_can_use(state):
     await add(state, 3, "c@three.test", "guess")
     await add(state, 4, "d@four.test", "invalid")
     await add(state, 5, "", "")
-    summary = await state.get_state_summary()
-    assert summary["prospects"]["new"] == 5
-    assert summary["writable_prospects"] == 2
+    summary_safe = await state.get_state_summary(send_to_risky=False)
+    assert summary_safe["prospects"]["new"] == 5
+    assert summary_safe["writable_prospects"] == 1
+    summary_risky = await state.get_state_summary(send_to_risky=True)
+    assert summary_risky["prospects"]["new"] == 5
+    assert summary_risky["writable_prospects"] == 2
 
 
 @pytest.mark.asyncio

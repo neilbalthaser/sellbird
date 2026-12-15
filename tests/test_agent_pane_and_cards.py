@@ -33,7 +33,9 @@ def _browser():
 
 
 def _redeem(http, code, **headers):
-    return http.post(auth.PANE_PATH, json={"code": code}, headers=headers)
+    hdrs = {"origin": ORIGIN}
+    hdrs.update(headers)
+    return http.post(auth.PANE_PATH, json={"code": code}, headers=hdrs)
 
 
 # ── the codes themselves ──
@@ -76,7 +78,9 @@ def test_guessing_stops_working_after_too_many_failures():
 # ── through the dashboard ──
 
 def test_the_agent_gets_a_code_and_the_pane_gets_a_session_not_the_token(client, agent):  # noqa: F811
-    made = agent.post("/api/pane/code").json()
+    # Hardened policy: the agent token cannot mint pane codes; only the human dashboard token can.
+    assert agent.post("/api/pane/code").status_code == 403
+    made = client.post("/api/pane/code").json()
     assert made["success"] and auth.TOKEN_RE.fullmatch(made["code"])
     with _browser() as http:
         got = _redeem(http, made["code"])
@@ -92,14 +96,15 @@ def test_the_agent_gets_a_code_and_the_pane_gets_a_session_not_the_token(client,
 
 
 def test_a_redeem_from_another_host_or_site_is_refused(client, agent):  # noqa: F811
-    code = agent.post("/api/pane/code").json()["code"]
+    code = client.post("/api/pane/code").json()["code"]
     with TestClient(dash.app, base_url="http://evil.example") as http:
         assert _redeem(http, code).status_code == 400
     with _browser() as http:
+        assert http.post(auth.PANE_PATH, json={"code": code}).status_code == 403
         assert _redeem(http, code, origin="http://evil.example").status_code == 403
         assert _redeem(http, code, **{"sec-fetch-site": "cross-site"}).status_code == 403
         assert http.post(auth.PANE_PATH, content=b"code=" + code.encode(),
-                         headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 415
+                         headers={"origin": ORIGIN, "content-type": "application/x-www-form-urlencoded"}).status_code == 415
         # Refused attempts didn't use it up.
         assert _redeem(http, code).status_code == 200
 
@@ -111,7 +116,7 @@ def test_no_other_route_opens_without_a_token(client):  # noqa: F811
 
 
 def test_cutting_the_agent_off_signs_every_pane_out(client, agent):  # noqa: F811
-    code = agent.post("/api/pane/code").json()["code"]
+    code = client.post("/api/pane/code").json()["code"]
     with _browser() as http:
         pane = _redeem(http, code).json()["token"]
         assert client.post("/api/agent/access", json={"access": "off"}).json()["panes_signed_out"] == 1
@@ -122,7 +127,7 @@ def test_cutting_the_agent_off_signs_every_pane_out(client, agent):  # noqa: F81
 
 def test_the_code_and_the_session_never_reach_the_logs(client, agent, caplog):  # noqa: F811
     caplog.set_level(logging.DEBUG)
-    code = agent.post("/api/pane/code").json()["code"]
+    code = client.post("/api/pane/code").json()["code"]
     with _browser() as http:
         pane = _redeem(http, code).json()["token"]
         http.get("/api/today", headers={"Authorization": f"Bearer {pane}"})
@@ -275,8 +280,8 @@ def test_connect_buttons_are_yours_alone_not_a_pane_or_the_agent(client, agent, 
                         lambda a, act: calls.append((a, act)) or {"success": True, "next": "x"})
     body = {"agent": "claude-desktop", "action": "connect"}
 
-    # A pane your agent opened counts as you elsewhere, but not here.
-    code = agent.post("/api/pane/code").json()["code"]
+    # A pane cannot access Connect buttons even though it can view other screens.
+    code = client.post("/api/pane/code").json()["code"]
     with _browser() as http:
         pane = _redeem(http, code).json()["token"]
         h = {"Authorization": f"Bearer {pane}"}
@@ -303,22 +308,22 @@ def test_connect_buttons_are_yours_alone_not_a_pane_or_the_agent(client, agent, 
 
 # ── A pane can take the agent's reach away, never give it more ──
 
-def _pane_headers(agent):  # noqa: F811
-    code = agent.post("/api/pane/code").json()["code"]
+def _pane_headers(client):  # noqa: F811
+    code = client.post("/api/pane/code").json()["code"]
     with _browser() as http:
         return {"Authorization": f"Bearer {_redeem(http, code).json()['token']}"}
 
 
 def test_a_pane_cannot_let_the_agent_back_in_but_can_cut_it_off(client, agent):  # noqa: F811
-    h = _pane_headers(agent)
+    h = _pane_headers(client)
     with _browser() as http:
         assert http.post("/api/agent/access", json={"access": "off"}, headers=h).status_code == 200
     # Cutting it off signed the pane out; a fresh pane still can't undo it.
     client.post("/api/agent/access", json={"access": "on"})
-    h = _pane_headers(agent)
+    h = _pane_headers(client)
     client.post("/api/agent/access", json={"access": "off"})   # pane signed out again
     client.post("/api/agent/access", json={"access": "on"})
-    h = _pane_headers(agent)
+    h = _pane_headers(client)
     with _browser() as http:
         assert http.post("/api/agent/access", json={"access": "on"}, headers=h).status_code == 403
     assert agent.post("/api/agent/access", json={"access": "on"}).status_code == 403
@@ -326,7 +331,7 @@ def test_a_pane_cannot_let_the_agent_back_in_but_can_cut_it_off(client, agent): 
 
 
 def test_a_pane_cannot_resume_sending_but_can_pause(client, agent):  # noqa: F811
-    h = _pane_headers(agent)
+    h = _pane_headers(client)
     with _browser() as http:
         assert http.post("/api/sending/pause", headers=h).status_code == 200
         assert http.post("/api/sending/resume", headers=h).status_code == 403
@@ -342,7 +347,7 @@ def test_a_pane_cannot_turn_on_autopilot_but_can_go_back_to_approval(client, age
     shutil.copy(PROJECT_ROOT / "sellbird.yaml", cfg)
     assert load_config(str(cfg)).channels.email.require_approval
     monkeypatch.setattr(dash, "_resolve_config_file", lambda: cfg)
-    h = _pane_headers(agent)
+    h = _pane_headers(client)
     on = {"mode": "autopilot", "confirm": "autopilot"}
     with _browser() as http:
         assert http.post("/api/sending-mode", json=on, headers=h).status_code == 403
@@ -353,7 +358,7 @@ def test_a_pane_cannot_turn_on_autopilot_but_can_go_back_to_approval(client, age
 
 
 def test_a_pane_cannot_make_links_for_more_panes(client, agent):  # noqa: F811
-    h = _pane_headers(agent)
+    h = _pane_headers(client)
     with _browser() as http:
         assert http.post("/api/pane/code", headers=h).status_code == 403
         # Reading and moving around still work.
@@ -362,7 +367,7 @@ def test_a_pane_cannot_make_links_for_more_panes(client, agent):  # noqa: F811
         # And it can sign panes out, itself included.
         assert http.post("/api/pane/sign-out", headers=h).status_code == 200
         assert http.get("/api/agent", headers=h).status_code == 401
-    assert agent.post("/api/pane/code").status_code == 200
+    assert agent.post("/api/pane/code").status_code == 403
     assert client.post("/api/pane/code").status_code == 200
 
 

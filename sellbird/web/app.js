@@ -2,7 +2,7 @@ let currentTab = 'today';
 let companyDrill = false;      // true while viewing a single company's contacts
 let _companies = [], _prospects = [], _campaigns = [];
 let _signals = null;           // last /api/signals payload, for the cohort builder
-let _desk = { items: [], i: 0 };
+let _desk = { items: [], i: 0, staleWhileEditing: false };
 
 // ── Appearance ──
 //
@@ -166,9 +166,9 @@ function formatDate(d) {
   if (!d) return '';
   try {
     const dt = parseUtcDate(d);
-    if (!dt) return escHtml(d);
+    if (!dt) return String(d);
     return dt.toLocaleString('en-US', {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-  } catch { return escHtml(d); }
+  } catch { return String(d); }
 }
 
 function formatSendAt(d, mode) {
@@ -1265,15 +1265,15 @@ function sigRow(sig) {
   const switchLabel = (sig.status === 'confirmed' ? 'Turn off ' : 'Turn on ') + (sig.label || sig.code);
   const decide = sig.status === 'proposed'
     ? '<button class="btn btn-primary btn-sm" onclick="setSignals([' + jsq(sig.code) +
-        '],\'confirmed\')">Confirm</button>' +
+        '],\'confirmed\',this)">Confirm</button>' +
       '<button class="btn btn-secondary btn-sm" onclick="setSignals([' + jsq(sig.code) +
-        '],\'rejected\')">Skip</button>'
+        '],\'rejected\',this)">Skip</button>'
     : '<button type="button" role="switch" class="sig-switch" aria-checked="' +
         (sig.status === 'confirmed' ? 'true' : 'false') +
         '" aria-label="' + escHtml(switchLabel) +
         '" title="' + escHtml(sig.status === 'confirmed' ? 'On — click to turn off' : 'Off — click to turn on') +
         '" onclick="setSignals([' + jsq(sig.code) + '],' + jsq(nextStatus) +
-        ')"><span class="sig-switch-thumb" aria-hidden="true"></span></button>';
+        ',this)"><span class="sig-switch-thumb" aria-hidden="true"></span></button>';
 
   return '<div class="sig-row ' + (sig.status === 'rejected' ? 'rejected' : '') + '">' +
     '<div class="sig-main">' +
@@ -1289,23 +1289,31 @@ function sigRow(sig) {
   '</div>';
 }
 
-async function setSignals(codes, status) {
-  const data = await api('/api/signals/status', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({codes: codes, status: status}),
-  });
-  if (data && data.success) {
-    showToast(
-      status === 'confirmed'
-        ? 'Confirmed ' + data.changed + ' signal' + (data.changed === 1 ? '' : 's') +
-          '. Sellbird will collect ' + (data.changed === 1 ? 'it' : 'them') + ' from now on.'
-        : data.changed + ' signal' + (data.changed === 1 ? '' : 's') + ' turned off.',
-      'success');
-  } else {
-    showToast(failMsg(data, 'Could not update that signal.'), 'error');
+async function setSignals(codes, status, btn) {
+  if (btn) {
+    if (btn.disabled) return;
+    btn.disabled = true;
   }
-  loadSignals();
+  try {
+    const data = await api('/api/signals/status', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({codes: codes, status: status}),
+    });
+    if (data && data.success) {
+      showToast(
+        status === 'confirmed'
+          ? 'Confirmed ' + data.changed + ' signal' + (data.changed === 1 ? '' : 's') +
+            '. Sellbird will collect ' + (data.changed === 1 ? 'it' : 'them') + ' from now on.'
+          : data.changed + ' signal' + (data.changed === 1 ? '' : 's') + ' turned off.',
+        'success');
+    } else {
+      showToast(failMsg(data, 'Could not update that signal.'), 'error');
+    }
+    loadSignals();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 // ── Discover: pick a source, price it, then run it ──
@@ -2008,7 +2016,7 @@ async function loadSellbirdStatus() {
   const meta = document.getElementById('control-meta');
   if (running && data.pid) {
     let info = 'PID ' + escHtml(String(data.pid));
-    if (data.started_at) info += ' &middot; started ' + formatDate(data.started_at);
+    if (data.started_at) info += ' &middot; started ' + escHtml(formatDate(data.started_at));
     meta.innerHTML = info;
   } else {
     meta.innerHTML = 'Sellbird wakes every few minutes, does what needs doing, and sleeps.';
@@ -2205,8 +2213,16 @@ async function loadUsage() {
 // wait in the rail.
 
 async function loadOutbox() {
+  const wasEditing = _desk.editing;
   const [data, mode] = await Promise.all([api('/api/outbox'), api('/api/sending-mode')]);
+  // If the user entered edit mode while this fetch was in flight, avoid
+  // overwriting the active textarea/focus or desyncing editingUpdatedAt.
+  if (_desk.editing && _desk.editing !== wasEditing) {
+    _desk.staleWhileEditing = true;
+    return;
+  }
   _sendingMode = mode && !mode.error ? mode : null;
+  _desk.staleWhileEditing = false;
   const banner = document.getElementById('outbox-banner');
   const desk = document.getElementById('outbox-desk');
   const list = document.getElementById('outbox-list');
@@ -2609,8 +2625,13 @@ function deskEdit(id) {
   _desk.editing = id;
   _desk.unsaved = null;
   const it = id ? _desk.items.find(x => x.id === id) : null;
-  _desk.editingUpdatedAt = (it && it.updated_at) || null;
+  _desk.editingUpdatedAt = (it && it.updated_at != null) ? it.updated_at : null;
   if (id) _desk.open = id;
+  if (!id && _desk.staleWhileEditing) {
+    _desk.staleWhileEditing = false;
+    loadOutbox();
+    return;
+  }
   paintDesk();
   if (id) document.getElementById('desk-body').focus();
 }
@@ -5378,7 +5399,11 @@ function limitsHtml(d) {
       '<div class="row"><div class="grow"><p class="t">Follow-ups</p><p class="s">Stop automatically on a reply, booked meeting, or opt-out.</p></div>' +
         '<select class="form-input" id="lim-followups" style="width:130px">' +
           '<option value="0"' + (!d.follow_ups ? ' selected' : '') + '>Off</option>' +
-          [1, 2, 3, 4, 5, 6].map(n => '<option value="' + n + '"' + (d.follow_ups && d.sequence_length === n ? ' selected' : '') + '>' + n + (n === 1 ? ' email' : ' emails') + '</option>').join('') +
+          (() => {
+            const opts = [1, 2, 3, 4, 5, 6];
+            if (d.follow_ups && Number(d.sequence_length) > 6) opts.push(Number(d.sequence_length));
+            return opts.map(n => '<option value="' + n + '"' + (d.follow_ups && d.sequence_length === n ? ' selected' : '') + '>' + n + (n === 1 ? ' email' : ' emails') + '</option>').join('');
+          })() +
         '</select></div>' +
       '<div class="row"><div class="grow"><p class="t">Catch-all addresses</p><p class="s">Addresses that cannot be confirmed either way (risky).</p></div>' +
         '<select class="form-input" id="lim-risky" style="width:155px">' +
@@ -5635,7 +5660,7 @@ function personHtml(d) {
     escHtml(ev.changed_by === 'sellbird' ? 'Sellbird' : ev.changed_by === 'agent' ? 'your agent' : 'you') +
     (ev.reason ? ' · ' + escHtml(ev.reason) : '') + '</p></div></div>').join('');
   const meetings = (d.meetings || []).map(m =>
-    r(m.starts_at ? formatDate(m.starts_at) : 'Time not given', escHtml(m.note || '') || 'Recorded ' + relTime(m.created_at), 'Meeting', 'acc')).join('');
+    r(m.starts_at ? escHtml(formatDate(m.starts_at)) : 'Time not given', escHtml(m.note || '') || 'Recorded ' + relTime(m.created_at), 'Meeting', 'acc')).join('');
 
   const optedOut = p.status === 'opted_out';
   return '<div class="person-head"><span class="who big" aria-hidden="true">' + initials(p.first_name, p.last_name) + '</span>' +
@@ -6213,6 +6238,7 @@ async function listenForGoTo() {
     } else if (!first && d.refresh === 'outbox') {
       if (currentTab === 'outbox') {
         if (_desk.editing) {
+          _desk.staleWhileEditing = true;
           showToast(agentName() + ' updated a draft in Outbox — save or cancel your edit to see the latest.', '');
         } else {
           const same = Boolean(d.item_id && d.item_id === _desk.open);
@@ -6277,12 +6303,6 @@ setInterval(() => {
 let _company = null;
 let _offerIdeas = [];
 
-function ce(t) {
-  const d = document.createElement('div');
-  d.textContent = t == null ? '' : String(t);
-  return d.innerHTML;
-}
-
 function lines(list) { return (list || []).join('\n'); }
 function splitLines(text) { return String(text || '').split('\n').map(x => x.trim()).filter(Boolean); }
 
@@ -6290,7 +6310,7 @@ async function loadCompany() {
   const body = document.getElementById('company-body');
   const data = await api('/api/company');
   if (!data) { body.innerHTML = offlineState(); return; }
-  if (data.error) { body.innerHTML = `<p class="desc">${ce(data.error)}</p>`; return; }
+  if (data.error) { body.innerHTML = `<p class="desc">${escHtml(data.error)}</p>`; return; }
   _company = data;
   const o = data.offer || {}, p = data.product || {}, icp = data.icp || {}, s = data.persona || {};
   const objections = Object.entries(p.objection_responses || {});
@@ -6302,7 +6322,7 @@ async function loadCompany() {
     </div>
     <div class="form-group" style="margin-bottom:0">
       <div style="display:flex;gap:8px;align-items:center">
-        <input class="form-input" id="co-train-url" type="url" value="${ce(data.trained_url || '')}" placeholder="https://yourcompany.com" style="flex:1">
+        <input class="form-input" id="co-train-url" type="url" value="${escHtml(data.trained_url || '')}" placeholder="https://yourcompany.com" style="flex:1">
         <button class="btn btn-secondary btn-sm" id="co-train-btn" onclick="trainFromWebsite()">${data.knowledge ? 'Retrain from website' : 'Train from website'}</button>
       </div>
       <div id="co-train-status" class="hint" style="margin-top:6px;display:none"></div>
@@ -6316,8 +6336,8 @@ async function loadCompany() {
     </div>
     ${o.proposed ? `<div class="offer-proposed">
       <div><span class="tag accent">Your agent proposed</span></div>
-      <p class="offer-proposed-text">${ce(o.proposed.entry)}</p>
-      ${o.proposed.why ? `<p class="desc">${ce(o.proposed.why)}</p>` : ''}
+      <p class="offer-proposed-text">${escHtml(o.proposed.entry)}</p>
+      ${o.proposed.why ? `<p class="desc">${escHtml(o.proposed.why)}</p>` : ''}
       <div class="offer-actions">
         <button class="btn btn-primary btn-sm" onclick="useProposedOffer()">Use this offer</button>
         <button class="btn btn-secondary btn-sm" onclick="dismissProposedOffer()">Dismiss</button>
@@ -6325,7 +6345,7 @@ async function loadCompany() {
     </div>` : ''}
     <p class="desc">Each first email names something Sellbird found about the prospect, says what it costs them, and offers this as the fix. Make it free, specific, and something you can deliver this week. ${o.entry ? '' : '<b>No offer yet</b>, so first emails end with a question instead. '}The easiest way to work it out is to ask your coding agent: <i>"Help me work out my Sellbird offer."</i></p>
     <div class="form-group"><label class="form-label" for="offer-entry">Offer</label>
-      <textarea class="form-input" id="offer-entry" rows="2" maxlength="300" placeholder="e.g. a written plan for getting you onto page one of Google">${ce(o.entry || '')}</textarea></div>
+      <textarea class="form-input" id="offer-entry" rows="2" maxlength="300" placeholder="e.g. a written plan for getting you onto page one of Google">${escHtml(o.entry || '')}</textarea></div>
     <div class="offer-actions">
       <button class="btn btn-primary btn-sm" onclick="saveOffer()">Save offer</button>
       <button class="btn btn-secondary btn-sm" id="offer-preview-btn" onclick="previewOffer()">Preview an email</button>
@@ -6343,7 +6363,7 @@ async function loadCompany() {
     <p class="desc">Specify your voice, CTA phrasing and variation, how follow-ups build on Email 1, length, and things to avoid. Leave blank to use Sellbird's built-in defaults. Sellbird's factual accuracy rule and send gates always still apply.</p>
     <div class="form-group">
       <label class="form-label" for="co-email-rules">Rules <span class="hint" id="co-email-rules-count">${(data.email_rules || '').length.toLocaleString()} / ${(data.email_rules_max_chars || 20000).toLocaleString()}</span></label>
-      <textarea class="form-input" id="co-email-rules" rows="10" maxlength="${data.email_rules_max_chars || 20000}" oninput="updateEmailRulesCount()" placeholder="Example:&#10;- Keep emails under 90 words, peer-to-peer, polite and direct.&#10;- Vary CTA phrasing across prospects (e.g. &quot;If you would be open to 15 minutes, I could show you...&quot; or &quot;I'd like to ask for 15 minutes to show you...&quot;). Never use &quot;Grab 15 minutes&quot;.&#10;- Email 2 and 3 must build directly on Email 1's angle rather than pitching a new topic.&#10;- Don't lead with pricing; focus on the sales workflow gap.">${ce(data.email_rules || '')}</textarea>
+      <textarea class="form-input" id="co-email-rules" rows="10" maxlength="${data.email_rules_max_chars || 20000}" oninput="updateEmailRulesCount()" placeholder="Example:&#10;- Keep emails under 90 words, peer-to-peer, polite and direct.&#10;- Vary CTA phrasing across prospects (e.g. &quot;If you would be open to 15 minutes, I could show you...&quot; or &quot;I'd like to ask for 15 minutes to show you...&quot;). Never use &quot;Grab 15 minutes&quot;.&#10;- Email 2 and 3 must build directly on Email 1's angle rather than pitching a new topic.&#10;- Don't lead with pricing; focus on the sales workflow gap.">${escHtml(data.email_rules || '')}</textarea>
     </div>
     <div class="offer-actions">
       <button class="btn btn-primary btn-sm" onclick="saveCompanySection('email_rules')">Save rules</button>
@@ -6355,14 +6375,14 @@ async function loadCompany() {
     <div class="company-card-head"><h3 id="co-product-h">What you sell</h3></div>
     <div class="company-grid">
       <div class="form-group"><label class="form-label" for="co-p-name">Product or service</label>
-        <input class="form-input" id="co-p-name" value="${ce(p.name)}"></div>
+        <input class="form-input" id="co-p-name" value="${escHtml(p.name)}"></div>
       <div class="form-group"><label class="form-label" for="co-p-pricing">Pricing</label>
-        <input class="form-input" id="co-p-pricing" value="${ce(p.pricing)}"></div>
+        <input class="form-input" id="co-p-pricing" value="${escHtml(p.pricing)}"></div>
     </div>
     <div class="form-group"><label class="form-label" for="co-p-desc">What it is and who it's for</label>
-      <textarea class="form-input" id="co-p-desc" rows="3">${ce(p.description)}</textarea></div>
+      <textarea class="form-input" id="co-p-desc" rows="3">${escHtml(p.description)}</textarea></div>
     <div class="form-group"><label class="form-label" for="co-p-benefits">Key benefits <span class="hint">one per line</span></label>
-      <textarea class="form-input" id="co-p-benefits" rows="4">${ce(lines(p.key_benefits))}</textarea></div>
+      <textarea class="form-input" id="co-p-benefits" rows="4">${escHtml(lines(p.key_benefits))}</textarea></div>
     <div class="offer-actions"><button class="btn btn-primary btn-sm" onclick="saveCompanySection('product')">Save</button></div>
   </section>
 
@@ -6370,31 +6390,31 @@ async function loadCompany() {
     <div class="company-card-head"><h3 id="co-icp-h">Who you sell to</h3></div>
     <div class="company-grid">
       <div class="form-group"><label class="form-label" for="co-i-industries">Industries <span class="hint">one per line</span></label>
-        <textarea class="form-input" id="co-i-industries" rows="4">${ce(lines(icp.industries))}</textarea></div>
+        <textarea class="form-input" id="co-i-industries" rows="4">${escHtml(lines(icp.industries))}</textarea></div>
       <div class="form-group"><label class="form-label" for="co-i-titles">Job titles <span class="hint">one per line</span></label>
-        <textarea class="form-input" id="co-i-titles" rows="4">${ce(lines(icp.titles))}</textarea></div>
+        <textarea class="form-input" id="co-i-titles" rows="4">${escHtml(lines(icp.titles))}</textarea></div>
       <div class="form-group"><label class="form-label" for="co-i-size">Company size</label>
-        <input class="form-input" id="co-i-size" value="${ce(icp.company_size)}"></div>
+        <input class="form-input" id="co-i-size" value="${escHtml(icp.company_size)}"></div>
       <div class="form-group"><label class="form-label" for="co-i-geo">Where <span class="hint">one per line</span></label>
-        <textarea class="form-input" id="co-i-geo" rows="2">${ce(lines(icp.geography))}</textarea></div>
+        <textarea class="form-input" id="co-i-geo" rows="2">${escHtml(lines(icp.geography))}</textarea></div>
     </div>
     <div class="offer-actions"><button class="btn btn-primary btn-sm" onclick="saveCompanySection('icp')">Save</button></div>
   </section>
 
   <section class="card company-card" aria-labelledby="co-sender-h">
     <div class="company-card-head"><h3 id="co-sender-h">Who it's from</h3>
-      <span class="hint" id="co-s-hint" data-email="${ce(s.email || '')}">${ce(s.company)}${s.email ? ' · ' + ce(s.email) : ''}</span></div>
+      <span class="hint" id="co-s-hint" data-email="${escHtml(s.email || '')}">${escHtml(s.company)}${s.email ? ' · ' + escHtml(s.email) : ''}</span></div>
     <div class="company-grid">
       <div class="form-group"><label class="form-label" for="co-s-name">Sender name <span class="hint">signed under every email</span></label>
-        <input class="form-input" id="co-s-name" value="${ce(s.name)}"></div>
+        <input class="form-input" id="co-s-name" value="${escHtml(s.name)}"></div>
       <div class="form-group"><label class="form-label" for="co-s-role">Role</label>
-        <input class="form-input" id="co-s-role" value="${ce(s.role)}"></div>
+        <input class="form-input" id="co-s-role" value="${escHtml(s.role)}"></div>
     </div>
     <div class="company-grid">
       <div class="form-group"><label class="form-label" for="co-s-company">Company</label>
-        <input class="form-input" id="co-s-company" value="${ce(s.company)}"></div>
+        <input class="form-input" id="co-s-company" value="${escHtml(s.company)}"></div>
       <div class="form-group"><label class="form-label" for="co-s-tone">Tone</label>
-        <input class="form-input" id="co-s-tone" value="${ce(s.tone)}"></div>
+        <input class="form-input" id="co-s-tone" value="${escHtml(s.tone)}"></div>
     </div>
     <div class="offer-actions"><button class="btn btn-primary btn-sm" onclick="saveCompanySection('persona')">Save</button></div>
   </section>
@@ -6403,13 +6423,13 @@ async function loadCompany() {
     <div class="company-card-head"><h3 id="co-law-h">Booking and the law</h3>
       <span class="hint">Under every cold email, and in replies to interested people</span></div>
     <div class="form-group"><label class="form-label" for="co-c-address">Postal address <span class="hint">a street address, PO box or virtual mailbox you get mail at</span></label>
-      <input class="form-input" id="co-c-address" autocomplete="street-address" value="${ce((data.compliance || {}).postal_address || '')}" placeholder="100 Example Street, Springfield"></div>
+      <input class="form-input" id="co-c-address" autocomplete="street-address" value="${escHtml((data.compliance || {}).postal_address || '')}" placeholder="100 Example Street, Springfield"></div>
     <div class="form-group"><label class="form-label" for="co-c-optout">Opt-out line</label>
-      <input class="form-input" id="co-c-optout" value="${ce((data.compliance || {}).opt_out_line || '')}"></div>
+      <input class="form-input" id="co-c-optout" value="${escHtml((data.compliance || {}).opt_out_line || '')}"></div>
     <p class="desc">US law (CAN-SPAM) asks for both in every cold email. Sellbird adds them under each one; never to replies.</p>
     <div class="offer-actions"><button class="btn btn-primary btn-sm" onclick="saveCompanySection('compliance')">Save</button></div>
     <div class="form-group" style="margin-top:16px"><label class="form-label" for="co-o-booking">Booking link <span class="hint">offered to people who want to meet</span></label>
-      <input class="form-input" id="co-o-booking" type="url" value="${ce(o.booking_url || '')}" placeholder="https://cal.example.com/you/15min"></div>
+      <input class="form-input" id="co-o-booking" type="url" value="${escHtml(o.booking_url || '')}" placeholder="https://cal.example.com/you/15min"></div>
     <div class="offer-actions"><button class="btn btn-primary btn-sm" onclick="saveCompanySection('offer')">Save link</button></div>
   </section>
 
@@ -6430,11 +6450,11 @@ async function loadCompany() {
       <span class="hint">Used by Sellbird when scoring leads, drafting emails, and handling replies</span></div>
     <div class="form-group">
       <label class="form-label" for="co-k-product">Product knowledge <span class="hint">saved to skills/product_knowledge.md</span></label>
-      <textarea class="form-input" id="co-k-product" rows="8" placeholder="Key facts about your product, who it's for, core advantages, and positioning...">${ce(data.knowledge || '')}</textarea>
+      <textarea class="form-input" id="co-k-product" rows="8" placeholder="Key facts about your product, who it's for, core advantages, and positioning...">${escHtml(data.knowledge || '')}</textarea>
     </div>
     <div class="form-group">
       <label class="form-label" for="co-k-competitors">Competitors <span class="hint">saved to skills/competitive_intel.md</span></label>
-      <textarea class="form-input" id="co-k-competitors" rows="6" placeholder="Competitors, alternatives prospects use today, and how you compare...">${ce(data.competitors || '')}</textarea>
+      <textarea class="form-input" id="co-k-competitors" rows="6" placeholder="Competitors, alternatives prospects use today, and how you compare...">${escHtml(data.competitors || '')}</textarea>
     </div>
     <div class="offer-actions"><button class="btn btn-primary btn-sm" onclick="saveCompanySection('skills')">Save</button></div>
   </section>`;
@@ -6448,9 +6468,9 @@ async function loadCompany() {
 function objectionRow(k, v, i) {
   return `<div class="company-objection">
     <div class="form-group"><label class="form-label" for="co-ok-${i}">When they say</label>
-      <input class="form-input co-ok" id="co-ok-${i}" value="${ce(k)}"></div>
+      <input class="form-input co-ok" id="co-ok-${i}" value="${escHtml(k)}"></div>
     <div class="form-group"><label class="form-label" for="co-ov-${i}">Answer with</label>
-      <textarea class="form-input co-ov" id="co-ov-${i}" rows="2">${ce(v)}</textarea></div>
+      <textarea class="form-input co-ov" id="co-ov-${i}" rows="2">${escHtml(v)}</textarea></div>
   </div>`;
 }
 
@@ -6596,9 +6616,9 @@ function renderOfferIdeas() {
   if (!_offerIdeas.length) { box.innerHTML = ''; return; }
   box.innerHTML = '<div class="form-label">Ideas to start from (click one to put it in the box, then make it yours)</div>' +
     _offerIdeas.map((idea, i) => `<button type="button" class="offer-idea" onclick="useOfferIdea(${i})">
-      <span class="offer-idea-text">${ce(idea.offer)}</span>
-      ${idea.finding ? `<span class="offer-idea-meta">Pairs with: ${ce(idea.finding)}</span>` : ''}
-      ${idea.why ? `<span class="offer-idea-meta">${ce(idea.why)}</span>` : ''}
+      <span class="offer-idea-text">${escHtml(idea.offer)}</span>
+      ${idea.finding ? `<span class="offer-idea-meta">Pairs with: ${escHtml(idea.finding)}</span>` : ''}
+      ${idea.why ? `<span class="offer-idea-meta">${escHtml(idea.why)}</span>` : ''}
     </button>`).join('');
 }
 
@@ -6632,9 +6652,9 @@ async function previewOffer() {
   const r = await api('/api/offer/preview', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                             body: JSON.stringify({entry})});
   btn.disabled = false; btn.textContent = 'Preview an email';
-  if (!r || !r.ok) { box.innerHTML = `<p class="desc">${ce((r && r.message) || 'The preview failed. Try again.')}</p>`; return; }
-  box.innerHTML = `<div class="form-label">Sample for ${ce(r.to)} (not saved, not sent)</div>
-    <div class="offer-mail"><div class="offer-mail-subject">${ce(r.subject)}</div><pre>${ce(r.body)}</pre></div>`;
+  if (!r || !r.ok) { box.innerHTML = `<p class="desc">${escHtml((r && r.message) || 'The preview failed. Try again.')}</p>`; return; }
+  box.innerHTML = `<div class="form-label">Sample for ${escHtml(r.to)} (not saved, not sent)</div>
+    <div class="offer-mail"><div class="offer-mail-subject">${escHtml(r.subject)}</div><pre>${escHtml(r.body)}</pre></div>`;
   box.scrollIntoView({block: 'nearest', behavior: 'smooth'});
 }
 

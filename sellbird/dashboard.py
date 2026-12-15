@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import uuid
+from collections import deque
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -2570,15 +2571,21 @@ class _NavBus:
     LISTEN_SECONDS = 25.0      # one long-poll
     OPEN_SECONDS = 35.0        # a tab that polled this recently is open
     ACK_SECONDS = 2.0
+    MAX_EVENTS = 32
 
     def __init__(self):
         self.seq = 0
-        self.page = ""
-        self.refresh = ""
-        self.item_id = ""
+        self.events: deque[tuple[int, dict]] = deque(maxlen=self.MAX_EVENTS)
         self.tabs: dict[str, float] = {}      # tab id -> last poll (monotonic)
         self.acks: dict[int, set[str]] = {}
         self.changed = asyncio.Event()
+
+    def _prune_acks(self) -> None:
+        if not self.events:
+            return
+        oldest = self.events[0][0]
+        for s in [k for k in self.acks if k < oldest]:
+            self.acks.pop(s, None)
 
     def open_tabs(self) -> int:
         now = time.monotonic()
@@ -2587,32 +2594,28 @@ class _NavBus:
 
     def push(self, page: str) -> int:
         self.seq += 1
-        self.page = page
-        self.refresh = ""
-        self.item_id = ""
-        self.acks = {self.seq: set()}
+        self.events.append((self.seq, {"seq": self.seq, "page": page}))
+        self.acks[self.seq] = set()
+        self._prune_acks()
         old, self.changed = self.changed, asyncio.Event()
         old.set()
         return self.seq
 
     def push_refresh(self, target: str, item_id: str = "") -> int:
         self.seq += 1
-        self.page = ""
-        self.refresh = target
-        self.item_id = item_id
-        self.acks = {}
+        entry = {"seq": self.seq, "refresh": target}
+        if item_id:
+            entry["item_id"] = item_id
+        self.events.append((self.seq, entry))
+        self._prune_acks()
         old, self.changed = self.changed, asyncio.Event()
         old.set()
         return self.seq
 
-    def payload(self) -> dict:
-        if self.page:
-            return {"seq": self.seq, "page": self.page}
-        if self.refresh:
-            out = {"seq": self.seq, "refresh": self.refresh}
-            if self.item_id:
-                out["item_id"] = self.item_id
-            return out
+    def next_after(self, after: int) -> dict:
+        for seq, payload in self.events:
+            if seq > after:
+                return dict(payload)
         return {"seq": self.seq}
 
 
@@ -2737,14 +2740,14 @@ async def navigate_next(request: Request, after: int = -1, tab: str = ""):
     if after < 0 or after > _nav.seq:
         return {"seq": _nav.seq}
     if _nav.seq > after:
-        return _nav.payload()
+        return _nav.next_after(after)
     event = _nav.changed
     try:
         await asyncio.wait_for(event.wait(), timeout=_NavBus.LISTEN_SECONDS)
     except asyncio.TimeoutError:
         pass
     _nav.tabs[tab] = time.monotonic()
-    return _nav.payload() if _nav.seq > after else {"seq": _nav.seq}
+    return _nav.next_after(after) if _nav.seq > after else {"seq": _nav.seq}
 
 
 @app.post("/api/navigate/ack")
@@ -2940,9 +2943,13 @@ async def delete_person(prospect_id: str, request: Request):
     """Remove a person from People (human-only; cancels unsent drafts, preserves suppressions)."""
     if getattr(request.state, "principal", "") == "agent":
         return _refuse("Removing a person requires your click.", 403)
+    from sellbird.state import ProspectInFlightError
     state = _state()
     await state.init_db()
-    removed = await state.delete_prospect(prospect_id)
+    try:
+        removed = await state.delete_prospect(prospect_id)
+    except ProspectInFlightError as e:
+        return _refuse(str(e), 409)
     if removed is None:
         return _refuse("No such person.", 404)
     who = " ".join(x for x in (removed.get("first_name"), removed.get("last_name")) if x) or removed.get("email") or prospect_id
@@ -5146,7 +5153,7 @@ async def propose_signals(request: Request):
             raw_codes = [raw_codes]
         elif not isinstance(raw_codes, list):
             raw_codes = [body["code"]] if body.get("code") else []
-        codes = [str(c).strip() for c in raw_codes if str(c).strip()]
+        codes = list(dict.fromkeys(str(c).strip() for c in raw_codes if str(c).strip()))
         if not codes:
             return JSONResponse(
                 {"success": False, "message": "Provide at least one signal code in 'codes'."},
@@ -5170,8 +5177,15 @@ async def propose_signals(request: Request):
             elif cur == "proposed":
                 already_proposed.append(code)
             else:
-                if await state.set_signal_status(code, "proposed"):
+                if await state.propose_rejected_signal(code):
                     proposed.append(code)
+                else:
+                    # Re-check after atomic guard in case human concurrently confirmed it
+                    refreshed = {s["code"]: s.get("status", "proposed") for s in await state.get_signal_codes()}
+                    if refreshed.get(code) == "confirmed":
+                        already_confirmed.append(code)
+                    elif refreshed.get(code) == "proposed":
+                        already_proposed.append(code)
 
         if proposed:
             await state.log_action(

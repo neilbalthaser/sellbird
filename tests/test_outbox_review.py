@@ -82,7 +82,9 @@ def test_editing_a_draft_changes_it_but_does_not_approve_it(client):
     state, item_id = asyncio.run(_seed(client.db_path))
     r = client.post(f"/api/outbox/{item_id}/edit", json={
         "subject": "your portal", "body": "Hello Brightline Portals team,\n\nSam"})
-    assert r.json() == {"success": True}
+    assert r.status_code == 200
+    body = r.json()
+    assert body["success"] is True and body["id"] == item_id and body["status"] == "pending_review"
     item = asyncio.run(state.get_outbox_item(item_id))
     assert item["subject"] == "your portal"
     assert item["body"] == "Hello Brightline Portals team,\n\nSam"
@@ -128,7 +130,9 @@ def test_a_reply_keeps_its_subject_so_it_stays_in_the_thread(client):
     state, item_id = asyncio.run(_seed(client.db_path, kind="reply"))
     r = client.post(f"/api/outbox/{item_id}/edit",
                     json={"subject": "something new", "body": "Thanks, Tuesday works."})
-    assert r.json() == {"success": True}
+    assert r.status_code == 200
+    body = r.json()
+    assert body["success"] is True and body["id"] == item_id and body["status"] == "pending_review"
     item = asyncio.run(state.get_outbox_item(item_id))
     assert item["subject"] == "your client portal"
     assert item["body"] == "Thanks, Tuesday works."
@@ -146,7 +150,9 @@ def test_a_reply_with_a_folded_subject_can_still_have_its_body_edited(client):
     # The browser's <input> drops the newline; the server keeps the original.
     r = client.post(f"/api/outbox/{item_id}/edit",
                     json={"subject": "Re: your client portal", "body": "Tuesday works."})
-    assert r.json() == {"success": True}
+    assert r.status_code == 200
+    body = r.json()
+    assert body["success"] is True and body["id"] == item_id and body["status"] == "pending_review"
     assert asyncio.run(state.get_outbox_item(item_id))["subject"] == "Re: your client\n portal"
 
 

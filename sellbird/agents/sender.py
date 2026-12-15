@@ -1174,11 +1174,20 @@ class Sender:
                                                     error=f"held: {NO_HEADERS_HOLD}")
                 continue
             extra = {"headers": headers} if headers else {}
+            thread_ref = item.get("thread_ref") or ""
+            in_reply_to = item.get("in_reply_to") or ""
+            if item.get("kind") == "sequence" and int(item.get("step") or 1) > 1 and (not in_reply_to or not thread_ref):
+                prev = await self.state.get_previous_step(item)
+                if prev:
+                    if not in_reply_to and prev.get("message_id"):
+                        in_reply_to = prev["message_id"]
+                    if not thread_ref and prev.get("thread_ref"):
+                        thread_ref = prev["thread_ref"]
             try:
                 result = await provider.send_email(
                     item["to_email"], item["subject"], body,
-                    thread_ref=item.get("thread_ref", ""),
-                    in_reply_to=item.get("in_reply_to", ""),
+                    thread_ref=thread_ref,
+                    in_reply_to=in_reply_to,
                     **extra,
                 )
             except Exception as e:

@@ -33,6 +33,10 @@ from sellbird import deals  # noqa: E402
 from sellbird import storage  # noqa: E402
 from sellbird.storage import BUSY_TIMEOUT_SECONDS  # noqa: E402,F401 (re-exported)
 
+class ProspectInFlightError(RuntimeError):
+    """Raised when deleting a prospect who has an email actively mid-send."""
+
+
 # Email statuses the Writer drafts for. Shared with the heartbeat so it only
 # chooses write_campaign when there is something the Writer will act on.
 WRITABLE_EMAIL_STATUSES = ("verified", "risky")
@@ -1063,15 +1067,36 @@ class StateManager:
                 return None
             removed = dict(row)
 
+            async with db.execute(
+                "SELECT COUNT(*) AS n FROM outbox WHERE prospect_id = ? AND status = 'sending'",
+                (prospect_id,),
+            ) as cursor:
+                if (await cursor.fetchone())["n"] > 0:
+                    raise ProspectInFlightError("Cannot remove a person while an email to them is mid-send.")
+
+            now = _utcnow().isoformat()
             await db.execute(
-                "UPDATE outbox SET status = 'cancelled', error = 'prospect removed' "
+                "UPDATE outbox SET status = 'cancelled', error = 'prospect removed', updated_at = ? "
                 "WHERE prospect_id = ? AND status IN ('pending_review', 'approved')",
+                (now, prospect_id),
+            )
+            await db.execute(
+                "UPDATE outbox SET prospect_id = '' WHERE prospect_id = ? AND status != 'sending'",
                 (prospect_id,),
             )
-            await db.execute("UPDATE outbox SET prospect_id = '' WHERE prospect_id = ?", (prospect_id,))
             await db.execute("DELETE FROM stage_events WHERE prospect_id = ?", (prospect_id,))
             await db.execute("DELETE FROM meetings WHERE prospect_id = ?", (prospect_id,))
             await db.execute("DELETE FROM observations WHERE prospect_id = ?", (prospect_id,))
+            await db.execute("DELETE FROM feedback WHERE entity_id = ?", (prospect_id,))
+            await db.execute(
+                "DELETE FROM settings WHERE key IN (?, ?, ?, ?)",
+                (
+                    f"{MANUAL_SEND_KEY}{prospect_id}",
+                    f"{REVIEW_NEXT_REPLY_KEY}{prospect_id}",
+                    f"handoff:{prospect_id}",
+                    f"write_attempts:{prospect_id}",
+                ),
+            )
             await db.execute("UPDATE conversations SET prospect_id = NULL WHERE prospect_id = ?", (prospect_id,))
             for tbl in ("leads", "mentions", "consents", "texts"):
                 await db.execute(f"UPDATE {tbl} SET prospect_id = '' WHERE prospect_id = ?", (prospect_id,))
@@ -2250,13 +2275,39 @@ class StateManager:
                 keep_campaigns = {r["campaign_id"] for r in await cur.fetchall()}
 
             async with db.execute(
-                "SELECT prospect_id FROM outbox WHERE status = 'pending_review'"
+                "SELECT prospect_id, campaign_id FROM outbox WHERE status = 'pending_review'"
             ) as cur:
-                pending_prospects = {
-                    r["prospect_id"]
-                    for r in await cur.fetchall()
-                    if r["prospect_id"] and r["prospect_id"] not in keep_prospects
-                }
+                pending_rows = await cur.fetchall()
+            pending_prospects = {
+                r["prospect_id"]
+                for r in pending_rows
+                if r["prospect_id"] and r["prospect_id"] not in keep_prospects
+            }
+            affected_campaigns = {
+                r["campaign_id"]
+                for r in pending_rows
+                if r["campaign_id"] and r["campaign_id"] not in keep_campaigns
+            }
+
+            # Also include unstaged 'draft' campaigns (Writer created them and
+            # marked their prospects 'queued', before Sender staged outbox rows).
+            async with db.execute(
+                "SELECT id, prospect_ids_json FROM campaigns WHERE status = 'draft'"
+            ) as cur:
+                draft_camps = await cur.fetchall()
+            for crow in draft_camps:
+                cid = crow["id"]
+                if cid in keep_campaigns:
+                    continue
+                affected_campaigns.add(cid)
+                try:
+                    ids = json.loads(crow["prospect_ids_json"] or "[]")
+                except ValueError:
+                    ids = []
+                if isinstance(ids, list):
+                    for pid in ids:
+                        if isinstance(pid, str) and pid and pid not in keep_prospects:
+                            pending_prospects.add(pid)
 
             del_cur = await db.execute("DELETE FROM outbox WHERE status = 'pending_review'")
             drafts_deleted = del_cur.rowcount
@@ -2272,9 +2323,7 @@ class StateManager:
                 prospects_reset += u_cur.rowcount
 
             campaigns_deleted = 0
-            async with db.execute("SELECT id FROM campaigns WHERE status = 'draft'") as cur:
-                draft_camps = [r["id"] for r in await cur.fetchall()]
-            for cid in draft_camps:
+            for cid in affected_campaigns:
                 if cid in keep_campaigns:
                     continue
                 async with db.execute(
@@ -2619,12 +2668,15 @@ class StateManager:
                 return dict(row) if row else None
 
     async def find_outbox_by_message_id(self, message_id: str) -> dict | None:
-        if not message_id:
+        if not message_id or not str(message_id).strip(" <>"):
             return None
         async with self._connect() as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(
-                "SELECT * FROM outbox WHERE message_id = ?", (message_id,)
+                "SELECT * FROM outbox "
+                "WHERE LOWER(TRIM(message_id, ' <>')) = LOWER(TRIM(?, ' <>')) "
+                "LIMIT 1",
+                (message_id,),
             ) as cursor:
                 row = await cursor.fetchone()
                 return dict(row) if row else None
@@ -2690,6 +2742,20 @@ class StateManager:
                 "UPDATE signal_codes SET status = ?, updated_at = CURRENT_TIMESTAMP "
                 "WHERE code = ?",
                 (status, code),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def propose_rejected_signal(self, code: str) -> bool:
+        """Atomically move a rejected signal back to 'proposed' for human review.
+
+        Uses ``AND status = 'rejected'`` in SQL so a concurrent human confirmation
+        can never be downgraded back to 'proposed'."""
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "UPDATE signal_codes SET status = 'proposed', updated_at = CURRENT_TIMESTAMP "
+                "WHERE code = ? AND status = 'rejected'",
+                (code,),
             )
             await db.commit()
             return cursor.rowcount > 0
@@ -3297,13 +3363,11 @@ class StateManager:
             ) as cursor:
                 return (await cursor.fetchone())[0]
 
-    async def count_recent_unusable_prospects(
-        self, hours: int = 24, *, send_to_risky: bool = False
-    ) -> int:
-        """New prospects found in the last ``hours`` that the Writer can't use."""
+    async def count_recent_unusable_prospects(self, hours: int = 24) -> int:
+        """New prospects found in the last ``hours`` without a verified or catch-all
+        email (i.e. guess, invalid, or blank) — signals a missing or broken verifier."""
         since = (_utcnow() - timedelta(hours=hours)).isoformat()
-        statuses = writable_email_statuses(send_to_risky)
-        marks = ",".join("?" for _ in statuses)
+        marks = ",".join("?" for _ in WRITABLE_EMAIL_STATUSES)
         async with self._connect() as db:
             async with db.execute(
                 f"""SELECT COUNT(*) FROM prospects
@@ -3311,7 +3375,34 @@ class StateManager:
                       AND NOT (COALESCE(email, '') != ''
                                AND COALESCE(email_status, '') IN ({marks}))
                       AND datetime(created_at) >= datetime(?)""",
-                (*statuses, since),
+                (*WRITABLE_EMAIL_STATUSES, since),
+            ) as cursor:
+                return (await cursor.fetchone())[0]
+
+    async def count_recent_prospects_by_email_status(self, email_status: str, hours: int = 24) -> int:
+        """Prospects added in the last ``hours`` (any pipeline status) with a given email_status."""
+        since = (_utcnow() - timedelta(hours=hours)).isoformat()
+        async with self._connect() as db:
+            async with db.execute(
+                """SELECT COUNT(*) FROM prospects
+                   WHERE COALESCE(email, '') != ''
+                     AND COALESCE(email_status, '') = ?
+                     AND datetime(created_at) >= datetime(?)""",
+                (email_status, since),
+            ) as cursor:
+                return (await cursor.fetchone())[0]
+
+    async def count_recent_risky_new_prospects(self, hours: int = 24) -> int:
+        """New prospects added in the last ``hours`` with catch-all ('risky') emails."""
+        since = (_utcnow() - timedelta(hours=hours)).isoformat()
+        async with self._connect() as db:
+            async with db.execute(
+                """SELECT COUNT(*) FROM prospects
+                   WHERE status = 'new'
+                     AND COALESCE(email, '') != ''
+                     AND COALESCE(email_status, '') = 'risky'
+                     AND datetime(created_at) >= datetime(?)""",
+                (since,),
             ) as cursor:
                 return (await cursor.fetchone())[0]
 
@@ -3788,9 +3879,17 @@ class StateManager:
             # address stays 'new' forever, so deciding from the raw count
             # would keep choosing write_campaign with nothing to write.
             "writable_prospects": await self.count_writable_prospects(send_to_risky=send_to_risky),
-            # Unusable ones found in the last day: the heartbeat pauses
-            # prospecting for the day when these alone fill the backlog.
-            "recent_unusable_prospects": await self.count_recent_unusable_prospects(send_to_risky=send_to_risky),
+            # Unusable ones found in the last day (guess/invalid/blank only — never
+            # catch-all 'risky', which proves the verifier is working): the heartbeat
+            # pauses prospecting for the day when these alone fill the backlog.
+            "recent_unusable_prospects": await self.count_recent_unusable_prospects(),
+            # Separate catch-all circuit breaker inputs: when send_to_risky is False
+            # and an ICP returns zero verified addresses alongside a day's worth of
+            # catch-all ('risky') addresses, pause prospecting with an honest notice
+            # rather than burning search/verifier credits endlessly.
+            "recent_verified_prospects": await self.count_recent_prospects_by_email_status("verified"),
+            "recent_risky_prospects": await self.count_recent_risky_new_prospects(),
+            "send_to_risky": bool(send_to_risky),
             "draft_campaigns": draft_campaigns,
             "active_campaigns": active_campaigns,
             # The kill switch: native sending stages nothing while it's set.

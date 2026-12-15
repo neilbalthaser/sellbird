@@ -214,15 +214,15 @@ EMAIL_RULES_REL_PATH = "skills/email_rules.md"
 
 def _read_email_rules_text(config, root: Path) -> str:
     raw_path = str(getattr(getattr(config, "writer", None), "email_rules", "") or "").strip()
-    if raw_path:
-        path = Path(raw_path).expanduser()
-        if not path.is_absolute():
-            path = Path(root) / path
-        try:
-            return read_user_text(path).strip()
-        except OSError:
-            return ""
-    return _skill_text(root, "email_rules").strip()
+    if not raw_path:
+        return ""
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = Path(root) / path
+    try:
+        return read_user_text(path).strip()
+    except OSError:
+        return ""
 
 
 def company_view(config, root: Path, proposed: dict | None = None, trained_url: str = "") -> dict:
@@ -253,36 +253,54 @@ def company_view(config, root: Path, proposed: dict | None = None, trained_url: 
 def save_email_rules(root: Path, config_file: Path, text: str) -> str:
     """Save or clear skills/email_rules.md and wire writer.email_rules in config_file."""
     import os
-    from sellbird.config import MAX_EMAIL_RULES_CHARS
+    from pydantic import ValidationError
+    from sellbird.config import MAX_EMAIL_RULES_CHARS, SellbirdConfig
 
     cleaned = str(text or "").replace("\r\n", "\n").strip()
     if len(cleaned) > MAX_EMAIL_RULES_CHARS:
         raise ValueError(
             f"email writing rules are {len(cleaned):,} characters (max {MAX_EMAIL_RULES_CHARS:,})"
         )
-    skills_dir = Path(root) / "skills"
-    skills_dir.mkdir(parents=True, exist_ok=True)
-    target = Path(root) / EMAIL_RULES_REL_PATH
-    if cleaned:
-        tmp = target.with_name(target.name + ".tmp")
-        tmp.write_text(cleaned + "\n", encoding="utf-8")
-        os.replace(tmp, target)
-        config_value = EMAIL_RULES_REL_PATH
-    else:
-        target.unlink(missing_ok=True)
-        config_value = ""
 
     raw = read_user_text(config_file)
-    data = yaml.safe_load(raw) or {}
+    data = yaml.safe_load(raw)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{config_file.name} must be a YAML mapping")
+
+    config_value = EMAIL_RULES_REL_PATH if cleaned else ""
     writer_cfg = data.setdefault("writer", {})
     if not isinstance(writer_cfg, dict):
         writer_cfg = data["writer"] = {}
     writer_cfg["email_rules"] = config_value
+
+    # Validate before touching disk so an invalid config never leaves a dangling reference.
+    try:
+        SellbirdConfig(**data)
+    except ValidationError as e:
+        raise ValueError(f"Invalid config after updating email rules: {e}") from e
+
+    skills_dir = Path(root) / "skills"
+    skills_dir.mkdir(parents=True, exist_ok=True)
+    target = Path(root) / EMAIL_RULES_REL_PATH
+
+    # Order matters for crash safety:
+    # - When saving: write skills/email_rules.md atomically BEFORE pointing YAML at it.
+    # - When clearing: update YAML atomically BEFORE unlinking skills/email_rules.md.
+    if cleaned:
+        tmp_rules = target.with_name(target.name + ".tmp")
+        tmp_rules.write_text(cleaned + "\n", encoding="utf-8")
+        os.replace(tmp_rules, target)
+
     config_file.with_name(config_file.name + ".bak").write_text(raw, encoding="utf-8")
-    config_file.write_text(
-        yaml.safe_dump(data, default_flow_style=False, sort_keys=False, allow_unicode=True),
-        encoding="utf-8",
-    )
+    dumped = yaml.safe_dump(data, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    tmp_cfg = config_file.with_name(config_file.name + ".tmp")
+    tmp_cfg.write_text(dumped, encoding="utf-8")
+    os.replace(tmp_cfg, config_file)
+
+    if not cleaned:
+        target.unlink(missing_ok=True)
     return cleaned
 
 

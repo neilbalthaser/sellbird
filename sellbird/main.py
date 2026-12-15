@@ -141,16 +141,28 @@ def _new_counts(summary: dict) -> tuple[int, int]:
 def unusable_backlog_notice(summary: dict) -> str:
     """Why Sellbird paused prospecting for the day, or ""."""
     _, writable = _new_counts(summary)
-    recent = summary.get("recent_unusable_prospects", 0) or 0
-    if writable or recent < PROSPECT_BACKLOG:
+    if writable:
         return ""
-    return (
-        f"Sellbird found {recent} prospects in the last day, but none has a verified "
-        "or catch-all email, so it paused prospecting for about a day to save search "
-        "and verifier credits. Add an email verifier key (REOON_API_KEY, "
-        "ZEROBOUNCE_API_KEY or HUNTER_API_KEY in .env) or check it still has credits. "
-        "`sellbird export --all` exports the list as it is."
-    )
+    recent = summary.get("recent_unusable_prospects", 0) or 0
+    if recent >= PROSPECT_BACKLOG:
+        return (
+            f"Sellbird found {recent} prospects in the last day, but none has a verified "
+            "or catch-all email, so it paused prospecting for about a day to save search "
+            "and verifier credits. Add an email verifier key (REOON_API_KEY, "
+            "ZEROBOUNCE_API_KEY or HUNTER_API_KEY in .env) or check it still has credits. "
+            "`sellbird export --all` exports the list as it is."
+        )
+    send_to_risky = bool(summary.get("send_to_risky", False))
+    recent_verified = summary.get("recent_verified_prospects", 0) or 0
+    recent_risky = summary.get("recent_risky_prospects", 0) or 0
+    if not send_to_risky and recent_verified == 0 and recent_risky >= PROSPECT_BACKLOG:
+        return (
+            f"Sellbird found {recent_risky} catch-all (risky) prospects and 0 verified "
+            "addresses in the last day while catch-all sending is off, so it paused "
+            "prospecting for about a day to save search and verifier credits. Enable "
+            "catch-all sending in Set up → Limits, or broaden your ICP."
+        )
+    return ""
 
 
 async def decide_next_action(
@@ -348,7 +360,51 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
 
     while not stop_event.is_set():
         try:
-            # 0. Approval or autopilot, as the config file says now: the
+            # 0a. Reload config and workspace .env each cycle (for local homes)
+            # so UI edits to Email writing rules, send_to_risky, limits, company
+            # fields, or newly saved API keys take effect on the very next cycle
+            # without restarting Auto. Invalid edits log and keep the last valid config.
+            from sellbird.workspace_home import current_home
+            if not current_home().hosted:
+                try:
+                    fresh_config = load_config()
+                    fresh_env = load_env()
+                    provider_changed = (
+                        fresh_config.channels.email.provider != config.channels.email.provider
+                        or fresh_env.smtp_host != env.smtp_host
+                        or fresh_env.imap_host != env.imap_host
+                        or fresh_env.gmail_client_id != env.gmail_client_id
+                        or fresh_env.m365_client_id != env.m365_client_id
+                    )
+                    instantly_changed = fresh_env.instantly_api_key != env.instantly_api_key
+                    precleared_changed = (
+                        fresh_env.precleared_api_key != env.precleared_api_key
+                        or getattr(fresh_config, "compliance", None) != getattr(config, "compliance", None)
+                    )
+                    config = fresh_config
+                    env = fresh_env
+                    for ag in (scout, writer, sender, handler):
+                        ag.config = config
+                        ag.env = env
+                    if provider_changed:
+                        from sellbird.integrations import get_mail_provider
+                        sender.provider = get_mail_provider(config, env)
+                        handler.provider = get_mail_provider(config, env)
+                    if instantly_changed:
+                        from sellbird.integrations.instantly import InstantlyClient
+                        sender.instantly = InstantlyClient(env.instantly_api_key)
+                        handler.instantly = InstantlyClient(env.instantly_api_key)
+                    if precleared_changed:
+                        from sellbird.integrations.precleared import PreclearedClient
+                        sender.precleared = PreclearedClient.from_config(config, env)
+                    interval = config.usage.heartbeat_interval_minutes * 60
+                    max_calls = max(int(200 * (config.usage.max_daily_claude_percent / 100)), 1)
+                except (ConfigError, Exception) as e:
+                    if isinstance(e, (KeyboardInterrupt, asyncio.CancelledError)):
+                        raise
+                    logger.warning(f"Config reload failed (keeping previous valid config): {e}")
+
+            # 0b. Approval or autopilot, as the config file says now: the
             # dashboard can switch it while Sellbird runs.
             await sync_sending_mode(config, state)
 
