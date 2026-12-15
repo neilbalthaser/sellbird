@@ -1296,10 +1296,30 @@ async function loadDiscoverProviders() {
       '<div class="row"><span class="k">Free</span><span class="v">' +
         escHtml(p.free_tier) + '</span></div>' +
       (p.needs_key
-        ? '<div class="row"><span class="k">Setup</span><span class="v">' +
-          escHtml(p.env_keys.join(', ')) + ' in .env &middot; ' +
-          '<a href="' + safeHref(p.signup_url) + '" target="_blank" rel="noopener noreferrer">get a key</a>' +
-          '</span></div>'
+        ? '<div class="prov-key-box" onclick="event.stopPropagation()" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">' +
+            '<a class="btn btn-secondary btn-sm" href="' + safeHref(p.signup_url) + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">Get API key &#8599;</a>' +
+            (p.configured
+              ? '<button type="button" class="btn btn-secondary btn-sm" onclick="event.stopPropagation();toggleDiscoverKeyForm(' + jsq(p.key) + ')">Update key</button>'
+              : '') +
+          '</div>' +
+          '<div id="prov-key-form-' + escHtml(p.key) + '" style="display:' + (p.configured ? 'none' : 'flex') + ';flex-direction:column;gap:6px">' +
+            p.env_keys.map(k => {
+              const isSecret = k.endsWith('_KEY') || k.endsWith('_PASSWORD') || k.endsWith('_TOKEN');
+              const placeholder = k.endsWith('_LOGIN')
+                ? 'Paste ' + k + ' (account email)'
+                : 'Paste ' + k;
+              return '<input class="form-input" id="prov-in-' + escHtml(p.key) + '-' + escHtml(k) + '"' +
+                ' type="' + (isSecret ? 'password' : 'text') + '"' +
+                ' autocomplete="off" spellcheck="false"' +
+                ' placeholder="' + escHtml(placeholder) + '"' +
+                ' onkeydown="if(event.key===\'Enter\'){event.preventDefault();saveDiscoverProviderKey(' + jsq(p.key) + ',' + jsq(p.label) + ',' + jsq(p.env_keys.join(',')) + ');}">';
+            }).join('') +
+            '<div style="display:flex;justify-content:flex-end">' +
+              '<button type="button" class="btn btn-primary btn-sm" id="prov-save-' + escHtml(p.key) + '" onclick="event.stopPropagation();saveDiscoverProviderKey(' + jsq(p.key) + ',' + jsq(p.label) + ',' + jsq(p.env_keys.join(',')) + ')">Save key</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
         : '') +
       (p.caveat ? '<div class="caveat">' + escHtml(p.caveat) + '</div>' : '') +
     '</div>';
@@ -1321,6 +1341,43 @@ async function loadDiscoverProviders() {
     showToast(data.running_kind === 'profile' ? 'Finished reading websites.' : 'Discovery finished.', 'success');
   }
   renderDiscoverResult(data.last_report, running);
+}
+
+function toggleDiscoverKeyForm(providerKey) {
+  const form = document.getElementById('prov-key-form-' + providerKey);
+  if (!form) return;
+  form.style.display = form.style.display === 'none' ? 'flex' : 'none';
+}
+
+async function saveDiscoverProviderKey(providerKey, providerLabel, envKeysCsv) {
+  const keys = (envKeysCsv || '').split(',').map(s => s.trim()).filter(Boolean);
+  const payload = {};
+  for (const k of keys) {
+    const input = document.getElementById('prov-in-' + providerKey + '-' + k);
+    const val = (input ? input.value : '').trim();
+    if (!val) {
+      showToast('Enter ' + k + ' first.', 'error');
+      if (input) input.focus();
+      return;
+    }
+    payload[k] = val;
+  }
+  const btn = document.getElementById('prov-save-' + providerKey);
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  const r = await api('/api/settings/env', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  if (r && r.success) {
+    _provider = providerKey;
+    showToast('Saved ' + providerLabel + ' key — ready to use.', 'success');
+    await loadDiscoverProviders();
+    loadSetup();
+  } else {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save key'; }
+    showToast((r && r.message) || 'Could not save API key.', 'error');
+  }
 }
 
 function pickProvider(key) {

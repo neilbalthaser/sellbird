@@ -729,6 +729,8 @@ async def get_settings():
         "IMAP_HOST", "IMAP_PORT", "IMAP_USERNAME", "IMAP_PASSWORD",
         "M365_CLIENT_ID", "M365_TENANT_ID",
         "REOON_API_KEY", "ZEROBOUNCE_API_KEY", "HUNTER_API_KEY",
+        "SERPER_API_KEY", "TINYFISH_API_KEY", "SCAVIO_API_KEY",
+        "DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD",
     ]
     for key in all_keys:
         if key not in env_vars:
@@ -792,7 +794,9 @@ async def save_env_settings(request: Request):
                      "SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD",
                      "IMAP_HOST", "IMAP_PORT", "IMAP_USERNAME", "IMAP_PASSWORD",
                      "M365_CLIENT_ID", "M365_TENANT_ID",
-                     "REOON_API_KEY", "ZEROBOUNCE_API_KEY", "HUNTER_API_KEY"]:
+                     "REOON_API_KEY", "ZEROBOUNCE_API_KEY", "HUNTER_API_KEY",
+                     "SERPER_API_KEY", "TINYFISH_API_KEY", "SCAVIO_API_KEY",
+                     "DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"]:
             if key in data and data[key] is not None:
                 value = data[key]
                 if isinstance(value, bool) or not isinstance(value, (str, int, float)):
@@ -814,9 +818,11 @@ async def save_env_settings(request: Request):
             except Exception as e:
                 logger.warning("Failed to write .env: %s", e)
                 return {"success": False, "message": "Could not write .env file."}
-            # The sign-in clients take effect now, so the Inboxes tab can sign in
-            # without a restart (load_dotenv never overwrites a value already set).
-            for key in ("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "M365_CLIENT_ID", "M365_TENANT_ID"):
+            # The sign-in clients and discovery keys take effect now without a
+            # restart (load_dotenv never overwrites a value already set).
+            for key in ("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "M365_CLIENT_ID", "M365_TENANT_ID",
+                        "SERPER_API_KEY", "TINYFISH_API_KEY", "SCAVIO_API_KEY",
+                        "DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"):
                 if key in updates:
                     os.environ[key] = updates[key]
     return {"success": True}

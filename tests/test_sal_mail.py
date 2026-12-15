@@ -385,4 +385,31 @@ async def test_company_train_route_rejects_agent_and_invalid_url():
     assert resp2.status_code == 400
 
 
+@pytest.mark.asyncio
+async def test_save_discovery_provider_key_updates_env_and_provider_menu(tmp_path, monkeypatch):
+    import os
+    from types import SimpleNamespace
+    from sellbird import dashboard
+    from sellbird.collectors.discover import provider_menu
+    from sellbird.config import load_env
+
+    env_path = tmp_path / ".env"
+    monkeypatch.setattr(dashboard, "ENV_FILE", env_path)
+    monkeypatch.delenv("SERPER_API_KEY", raising=False)
+
+    async def _json():
+        return {"SERPER_API_KEY": "serper-test-key-123"}
+
+    req = SimpleNamespace(json=_json)
+    resp = await dashboard.save_env_settings(req)
+    assert resp == {"success": True}
+    assert os.environ.get("SERPER_API_KEY") == "serper-test-key-123"
+    assert "SERPER_API_KEY=serper-test-key-123" in env_path.read_text(encoding="utf-8")
+
+    serper = next(p for p in provider_menu(load_env().model_dump()) if p["key"] == "serper")
+    assert serper["configured"] is True
+    assert serper["signup_url"] == "https://serper.dev"
+
+
+
 
