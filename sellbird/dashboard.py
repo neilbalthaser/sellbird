@@ -3127,8 +3127,19 @@ async def _with_context(items: list[dict]) -> list[dict]:
         for (company_id, label), (_, values) in latest.items():
             signals.setdefault(company_id, {})[label] = ", ".join(v for v in values if v)
 
+    item_ids = sorted({i["id"] for i in items if i.get("id")})
+    edited_ids = {
+        r["oid"] for r in (await query_db(
+            "SELECT DISTINCT json_extract(details_json, '$.outbox_id') AS oid "
+            "FROM actions WHERE action_type = 'outbox_edited' "
+            f"AND json_extract(details_json, '$.outbox_id') IN ({_in(item_ids)})",
+            tuple(item_ids),
+        ) if item_ids else []) if r.get("oid")
+    }
+
     for item in items:
         p = people.get(item.get("prospect_id")) or {}
+        item["edited"] = item.get("id") in edited_ids
         item["context"] = {
             "campaign": campaigns.get(item.get("campaign_id"), ""),
             "company": p.get("company_name", ""),
@@ -3394,8 +3405,6 @@ async def outbox_draft(request: Request):
         review = autopilot_review(subject, outgoing_for_gate, cfg, recipient=to_email)
         if review:
             held_reasons.extend(review)
-        if principal == "agent" and not held_reasons:
-            held_reasons.append("drafted by agent — approve individually")
         hold_note = (HELD_FOR_REVIEW + "; ".join(held_reasons))[:300] if held_reasons else ""
 
         send_at = datetime.now(timezone.utc).replace(tzinfo=None).strftime("%Y-%m-%dT%H:%M:%S")
@@ -3504,7 +3513,7 @@ async def outbox_edit(item_id: str, request: Request):
         # instead of failing quietly at send time. Content rules only: the
         # recipient isn't something an edit can change.
         from sellbird.gate import autopilot_review, pre_send_check
-        from sellbird.state import AGENT_REVISED, HELD_FOR_REVIEW
+        from sellbird.state import HELD_FOR_REVIEW
         checked = text
         footer = _compliance_view()["footer"]
         if item.get("kind") == "sequence" and footer and not text.rstrip().endswith(footer):
@@ -3537,17 +3546,16 @@ async def outbox_edit(item_id: str, request: Request):
         if is_agent:
             try:
                 from sellbird.config import load_config
-                cfg = load_config()
+                cfg = load_config(str(_resolve_config_file()))
             except Exception:
                 cfg = None
-            held = autopilot_review(subject, text, cfg, root=PROJECT_ROOT,
-                                    recipient=item.get("to_email") or "") if cfg else []
-            if held:
-                new_error = (HELD_FOR_REVIEW + "; ".join(held))[:300]
+            if cfg is None:
+                # Fail closed: if safety review cannot run, hold for individual inspection.
+                new_error = HELD_FOR_REVIEW + "couldn't run safety review"
             else:
-                new_error = AGENT_REVISED
-        elif item.get("error") == AGENT_REVISED:
-            new_error = ""
+                held = autopilot_review(subject, text, cfg, root=PROJECT_ROOT,
+                                        recipient=item.get("to_email") or "")
+                new_error = (HELD_FOR_REVIEW + "; ".join(held))[:300] if held else ""
 
         changed = await state.edit_outbox_draft(
             item_id,

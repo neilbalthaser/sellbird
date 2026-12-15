@@ -48,10 +48,6 @@ REVIEW_NEXT_REPLY_KEY = "review_next_reply:"
 # Outbox error prefix for an email autopilot held for a human (gate.
 # autopilot_review): approve-all skips these, they're approved one by one.
 HELD_FOR_REVIEW = "held for your review: "
-# Distinct held-for-review reason for agent-revised drafts: still skipped by
-# approve-all, while Outbox renders a friendly "Revised by Sal" banner instead
-# of the prompt-injection warning.
-AGENT_REVISED = HELD_FOR_REVIEW + "revised by your agent"
 # Set while the heartbeat holds sending because replies couldn't all be read
 # (JSON: since, last_seen, reason), so Today and `sellbird status` can say so.
 SENDS_HELD_KEY = "sends_held"

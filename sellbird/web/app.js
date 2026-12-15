@@ -154,15 +154,30 @@ function badge(status) {
   return '<span class="badge t-' + m.tone + '">' + escHtml(m.label) + '</span>';
 }
 
+function parseUtcDate(d) {
+  if (!d) return null;
+  let t = String(d).trim().replace(' ', 'T');
+  if (/^\d{4}-\d\d-\d\dT/.test(t) && !/[zZ]$|[+-]\d\d:?\d\d$/.test(t)) t += 'Z';  // stored UTC
+  const dt = new Date(t);
+  return isNaN(dt) ? null : dt;
+}
+
 function formatDate(d) {
   if (!d) return '';
   try {
-    let t = String(d).trim().replace(' ', 'T');
-    if (/^\d{4}-\d\d-\d\dT/.test(t) && !/[zZ]$|[+-]\d\d:?\d\d$/.test(t)) t += 'Z';  // stored UTC
-    const dt = new Date(t);
-    if (isNaN(dt)) return escHtml(d);
+    const dt = parseUtcDate(d);
+    if (!dt) return escHtml(d);
     return dt.toLocaleString('en-US', {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
   } catch { return escHtml(d); }
+}
+
+function formatSendAt(d, mode) {
+  const dt = parseUtcDate(d);
+  if (!dt || dt.getTime() <= Date.now()) {
+    if (mode === 'pending') return 'on approval';
+    return mode === 'paused' ? 'When resumed' : 'Next cycle';
+  }
+  return formatDate(d);
 }
 
 // ── Small render helpers ──
@@ -2264,7 +2279,7 @@ async function loadOutbox() {
   list.innerHTML = '<div class="secs one">' +
     table('Approved and scheduled', data.approved, [
       ['To', r => r.to_email], ['Step', r => r.step], ['Subject', r => r.subject],
-      ['Sends', r => r.status === 'sending' ? badge(r.status) : escHtml(formatDate(r.send_at)), true, true],
+      ['Sends', r => r.status === 'sending' ? badge(r.status) : escHtml(formatSendAt(r.send_at, _desk.paused ? 'paused' : 'approved')), true, true],
     ], go('See the calendar', "goTab('calendar')")) +
     table('Recently sent', data.sent, [
       ['To', r => r.to_email], ['Step', r => r.step], ['Subject', r => r.subject],
@@ -2454,16 +2469,15 @@ function renderDraft(it) {
   const parts = String(name).split(/[\s@.]+/);
   const open = _desk.open === it.id;
   const held = heldReason(it);
-  const agentRevised = /^revised by your agent/i.test(held);
   const editing = _desk.editing === it.id;
   const why = draftWhy(it);
   const first = String(c.contact || '').split(' ')[0] || 'this person';
   const unsaved = (editing && _desk.unsaved) || {subject: it.subject || '', body: it.body || ''};
   const fixedSubject = it.kind === 'reply' ? ' readonly title="A reply keeps its subject so it stays in the thread"' : '';
   const added = it.kind === 'sequence' && !(it.body || '').trimEnd().endsWith(_desk.footer) ? _desk.footer : '';
-  const kind = agentRevised ? '<span class="tag accent" title="Sal revised this at your request">Revised by Sal</span>'
-    : held ? '<span class="tag t-bad" title="Sellbird held this instead of sending it">Held</span>'
-    : '<span class="tag">' + (it.kind === 'reply' ? 'Reply' : 'Email ' + escHtml(String(it.step || 1))) + '</span>';
+  const editedTag = it.edited && !held ? '<span class="tag" title="Edited since first drafted">Edited</span>' : '';
+  const kind = held ? '<span class="tag t-bad" title="Sellbird held this for safety review">Held</span>'
+    : editedTag + '<span class="tag">' + (it.kind === 'reply' ? 'Reply' : 'Email ' + escHtml(String(it.step || 1))) + '</span>';
   const draft = editing
     ? '<input id="desk-subject" class="desk-edit-subject" aria-label="Subject" value="' + escHtml(unsaved.subject) + '"' +
         fixedSubject + ' oninput="deskKeep()">' +
@@ -2490,11 +2504,9 @@ function renderDraft(it) {
       '<div class="agentnote">' + SPARK_SVG + '<div><b>Why ' + escHtml(first) + ':</b> ' +
         (why.text ? escHtml(why.text) : 'no reason was recorded for this one, so check their site before you approve.') +
         (why.role ? ' ' + escHtml(why.role) + '.' : '') + '</div></div>' +
-      (agentRevised ? '<div class="banner info">' + SPARK_SVG + '<div><b>Revised by Sal</b>' +
-        '<p>Sal revised this at your request. Read it before approving.</p></div></div>'
-        : held ? '<div class="banner wait">' + icon('alert') + '<div><b>Sellbird held this instead of sending it</b>' +
+      (held ? '<div class="banner wait">' + icon('alert') + '<div><b>Sellbird held this instead of sending it</b>' +
         '<p>' + escHtml(held) + '. Read it first: text from a website or an email can try to steer what Sellbird writes.</p></div></div>' : '') +
-      '<p class="draft-to">To ' + escHtml(it.to_email) + ' · sends ' + escHtml(formatDate(it.send_at)) + '</p>' +
+      '<p class="draft-to">To ' + escHtml(it.to_email) + ' · sends ' + escHtml(formatSendAt(it.send_at, 'pending')) + '</p>' +
       draft + (added ? '<div class="desk-footer" title="Added when it sends">' + escHtml(added) + '</div>' : '') +
       '<div class="draft-acts">' + acts + '</div>' +
     '</div></div></div></div></div>';
@@ -2503,13 +2515,18 @@ function renderDraft(it) {
 function renderDesk(items) {
   if (!_desk.open || !items.some(x => x.id === _desk.open)) _desk.open = items.length ? items[0].id : null;
   const free = approvable();
+  const heldCount = Math.max(0, (_desk.total || items.length) - free);
+  const approveLabel = heldCount > 0 ? 'Approve ' + free : 'Approve all ' + free;
+  const approveTitle = heldCount > 0
+    ? heldCount + ' held for safety review must be approved individually'
+    : 'Approve all ' + free + ' drafts';
   return '<section class="sec"><h2>Drafts' + (_desk.total > items.length
       ? ' <span class="hint" style="margin-left:0">the first ' + items.length + ' of ' + _desk.total + '</span>' : '') +
     ' <span class="h-right">' + onlyYou() +
       (_desk.total > 0 ? '<button class="btn btn-secondary btn-sm" onclick="outboxClearPending()" ' +
         'title="Discard pending drafts and return prospects to New so Sellbird re-drafts with your current offer">Clear &amp; re-draft</button>' : '') +
       (free && !_desk.paused ? '<button class="btn btn-primary btn-sm" onclick="outboxApproveAll()" ' +
-        'title="Emails Sellbird held are left for you to approve one by one">Approve all ' + free + '</button>' : '') +
+        'title="' + escHtml(approveTitle) + '">' + approveLabel + '</button>' : '') +
     '</span></h2><div class="drafts">' + items.map(renderDraft).join('') + '</div>' +
     '<p class="w-f" style="margin:0;padding:10px 20px 12px;border-top:1px solid var(--line)">Keys: <kbd>J</kbd> <kbd>K</kbd> move, ' +
       '<kbd>A</kbd> approve, <kbd>E</kbd> edit, <kbd>R</kbd> skip.</p></section>';

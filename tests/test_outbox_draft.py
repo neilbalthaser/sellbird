@@ -87,7 +87,7 @@ async def test_outbox_draft_enforces_prospect_identity_gates_and_approve_all_hol
     }))
     assert r3.status_code == 400
 
-    # 4. Valid agent cold draft is queued pending_review AND held from Approve-All
+    # 4. Valid clean agent cold draft is queued pending_review with no artificial hold
     r4 = await dashboard.outbox_draft(_make_request({
         "prospect_id": prospect.id,
         "subject": "Local AI stack audit",
@@ -95,14 +95,24 @@ async def test_outbox_draft_enforces_prospect_identity_gates_and_approve_all_hol
     }))
     assert isinstance(r4, dict) and r4["success"] is True
     assert r4["kind"] == "manual"
-    assert r4["held_for_review"] is True
+    assert r4["held_for_review"] is False
 
-    # Approve-all must NOT sweep agent-drafted items (held_for_review prefix blocks it)
+    # 4b. Agent draft with untrusted external link IS held by autopilot_review and skipped by Approve-All
+    r4_unsafe = await dashboard.outbox_draft(_make_request({
+        "prospect_id": prospect.id,
+        "subject": "Check this site",
+        "body": "Hi Claire, take a look at https://evil-phish.example/login for details.",
+    }))
+    assert isinstance(r4_unsafe, dict) and r4_unsafe["success"] is True
+    assert r4_unsafe["held_for_review"] is True
+
+    # Approve-all approves the clean draft and leaves the safety-held draft waiting
     approved = await state.approve_outbox()
-    assert approved == 0
-    rows = await state.get_outbox(status="pending_review")
-    assert len(rows) == 1
-    assert (rows[0].get("error") or "").startswith(HELD_FOR_REVIEW)
+    assert approved == 1
+    remaining = await state.get_outbox(status="pending_review")
+    assert len(remaining) == 1
+    assert remaining[0]["id"] == r4_unsafe["id"]
+    assert (remaining[0].get("error") or "").startswith(HELD_FOR_REVIEW)
 
     # 5. Valid conversation reply inherits conversation mailbox & threading
     conv = Conversation(
@@ -132,8 +142,6 @@ def test_agent_policy_blocks_pane_code_escalation():
 
 @pytest.mark.asyncio
 async def test_agent_outbox_edit_in_place_stale_guard_and_approve_all_hold(monkeypatch, tmp_path):
-    from sellbird.state import AGENT_REVISED
-
     db_path = tmp_path / "sellbird.db"
     cfg_path = tmp_path / "sellbird.local.yaml"
     cfg_path.write_text(
@@ -172,7 +180,7 @@ async def test_agent_outbox_edit_in_place_stale_guard_and_approve_all_hold(monke
     initial = await state.get_outbox_item(item_id)
     original_updated_at = initial["updated_at"]
 
-    # 1. Agent edits pending_review draft -> succeeds, stays pending_review, stamped AGENT_REVISED
+    # 1. Clean agent edit -> succeeds, stays pending_review, NOT held, marked edited in _with_context
     resp = await dashboard.outbox_edit(item_id, _make_request({
         "subject": "designcrowd sales workflow",
         "body": "Hi Alec,\n\nDesignCrowd runs lean with no dedicated sales team. Fifteen minutes to see how Sal handles outreach locally?\n\nNeil",
@@ -183,7 +191,10 @@ async def test_agent_outbox_edit_in_place_stale_guard_and_approve_all_hold(monke
     updated = await state.get_outbox_item(item_id)
     assert updated["status"] == "pending_review"
     assert updated["subject"] == "designcrowd sales workflow"
-    assert updated["error"] == AGENT_REVISED
+    assert (updated["error"] or "") == ""
+
+    enriched = await dashboard._with_context([dict(updated)])
+    assert enriched[0]["edited"] is True
 
     # Logged under agent="agent"
     import sqlite3
@@ -191,9 +202,34 @@ async def test_agent_outbox_edit_in_place_stale_guard_and_approve_all_hold(monke
         act_rows = con.execute("SELECT action_type, agent FROM actions").fetchall()
     assert ("outbox_edited", "agent") in act_rows
 
-    # 2. Approve-all skips AGENT_REVISED draft
+    # 2. Agent edit introducing an untrusted link IS held and skipped by Approve-all
+    unsafe_resp = await dashboard.outbox_edit(item_id, _make_request({
+        "subject": "designcrowd sales workflow",
+        "body": "Hi Alec,\n\nDesignCrowd can check https://evil-phish.example/deal for details.\n\nNeil",
+    }, principal="agent"))
+    assert isinstance(unsafe_resp, dict) and unsafe_resp["success"] is True
+    assert ((await state.get_outbox_item(item_id))["error"] or "").startswith(HELD_FOR_REVIEW)
     assert await state.approve_outbox() == 0
-    assert (await state.get_outbox_item(item_id))["status"] == "pending_review"
+
+    # 2b. Fail-closed: if load_config fails during safety review, draft stays held
+    from sellbird.config import load_config as real_load_config
+    monkeypatch.setattr("sellbird.config.load_config", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
+    fc_resp = await dashboard.outbox_edit(item_id, _make_request({
+        "subject": "designcrowd sales workflow",
+        "body": "Hi Alec,\n\nDesignCrowd runs lean with no dedicated sales team. Fifteen minutes to see Sal?\n\nNeil",
+    }, principal="agent"))
+    assert isinstance(fc_resp, dict) and fc_resp["success"] is True
+    assert ((await state.get_outbox_item(item_id))["error"] or "") == HELD_FOR_REVIEW + "couldn't run safety review"
+    assert await state.approve_outbox() == 0
+
+    # 2c. Restoring config and applying a clean revision clears the safety hold
+    monkeypatch.setattr("sellbird.config.load_config", real_load_config)
+    clean_resp = await dashboard.outbox_edit(item_id, _make_request({
+        "subject": "designcrowd sales workflow",
+        "body": "Hi Alec,\n\nDesignCrowd runs lean with no dedicated sales team. Fifteen minutes to see Sal?\n\nNeil",
+    }, principal="agent"))
+    assert isinstance(clean_resp, dict) and clean_resp["success"] is True
+    assert ((await state.get_outbox_item(item_id))["error"] or "") == ""
 
     # 3. Stale human save using old updated_at -> 409 conflict
     stale = await dashboard.outbox_edit(item_id, _make_request({
@@ -230,8 +266,8 @@ async def test_agent_outbox_edit_in_place_stale_guard_and_approve_all_hold(monke
     assert isinstance(rep_res, dict) and rep_res["success"] is True
     assert (await state.get_outbox_item(reply_id))["subject"] == "Re: Original Thread"
 
-    # 6. Individual approval works; editing approved draft returns 409
-    assert await state.approve_outbox(item_id) == 1
+    # 6. Approve-all now includes the clean edited draft; editing approved draft returns 409
+    assert await state.approve_outbox() == 2
     assert (await state.get_outbox_item(item_id))["status"] == "approved"
     locked = await dashboard.outbox_edit(item_id, _make_request({
         "subject": "too late",
