@@ -268,3 +268,44 @@ async def test_get_settings_and_real_sal_mail_status(monkeypatch, tmp_path):
     assert data["sal_mail"]["total_account_count"] == 2
     assert data["sal_mail"]["connected_inbox_count"] == 0
 
+
+def test_save_company_persona_updates_company_name(tmp_path):
+    from sellbird.config import load_config
+    from sellbird.offer import company_view, save_company
+
+    cfg_path = tmp_path / "sellbird.local.yaml"
+    cfg_path.write_text(
+        "persona:\n"
+        "  name: Neil\n"
+        "  role: Founder\n"
+        "  company: HelloPartner.ai\n"
+        "  email: ''\n"
+        "  linkedin: ''\n"
+        "  tone: direct\n"
+        "product:\n"
+        "  name: Sal\n"
+        "  description: Local AI assistant\n"
+        "  pricing: '$9.99/mo'\n"
+        "  key_benefits: []\n"
+        "  objection_responses: {}\n"
+        "icp:\n"
+        "  industries: []\n"
+        "  company_size: '1-10'\n"
+        "  titles: []\n"
+        "  geography: []\n",
+        encoding="utf-8",
+    )
+
+    saved = save_company(
+        cfg_path,
+        "persona",
+        {"name": "Neil Balthaser", "role": "Founder", "company": "TrySal Inc.", "tone": "direct, peer-to-peer"},
+    )
+    assert saved["company"] == "TrySal Inc."
+
+    cfg = load_config(str(cfg_path))
+    view = company_view(cfg, tmp_path)
+    assert view["persona"]["company"] == "TrySal Inc."
+    assert view["persona"]["name"] == "Neil Balthaser"
+
+

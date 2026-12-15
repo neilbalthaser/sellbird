@@ -6100,15 +6100,19 @@ async function loadCompany() {
 
   <section class="card company-card" aria-labelledby="co-sender-h">
     <div class="company-card-head"><h3 id="co-sender-h">Who it's from</h3>
-      <span class="hint">${ce(s.company)}${s.email ? ' · ' + ce(s.email) : ''}</span></div>
+      <span class="hint" id="co-s-hint" data-email="${ce(s.email || '')}">${ce(s.company)}${s.email ? ' · ' + ce(s.email) : ''}</span></div>
     <div class="company-grid">
       <div class="form-group"><label class="form-label" for="co-s-name">Sender name <span class="hint">signed under every email</span></label>
         <input class="form-input" id="co-s-name" value="${ce(s.name)}"></div>
       <div class="form-group"><label class="form-label" for="co-s-role">Role</label>
         <input class="form-input" id="co-s-role" value="${ce(s.role)}"></div>
     </div>
-    <div class="form-group"><label class="form-label" for="co-s-tone">Tone</label>
-      <input class="form-input" id="co-s-tone" value="${ce(s.tone)}"></div>
+    <div class="company-grid">
+      <div class="form-group"><label class="form-label" for="co-s-company">Company</label>
+        <input class="form-input" id="co-s-company" value="${ce(s.company)}"></div>
+      <div class="form-group"><label class="form-label" for="co-s-tone">Tone</label>
+        <input class="form-input" id="co-s-tone" value="${ce(s.tone)}"></div>
+    </div>
     <div class="offer-actions"><button class="btn btn-primary btn-sm" onclick="saveCompanySection('persona')">Save</button></div>
   </section>
 
@@ -6181,7 +6185,7 @@ async function saveCompanySection(section, objectionsOnly) {
     fields = {industries: splitLines(v('co-i-industries')), titles: splitLines(v('co-i-titles')),
               company_size: v('co-i-size'), geography: splitLines(v('co-i-geo'))};
   } else if (section === 'persona') {
-    fields = {name: v('co-s-name'), role: v('co-s-role'), tone: v('co-s-tone')};
+    fields = {name: v('co-s-name'), role: v('co-s-role'), company: v('co-s-company'), tone: v('co-s-tone')};
   } else if (section === 'compliance') {
     fields = {postal_address: v('co-c-address'), opt_out_line: v('co-c-optout')};
   } else if (section === 'offer') {
@@ -6190,7 +6194,16 @@ async function saveCompanySection(section, objectionsOnly) {
   }
   const r = await api('/api/company', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                        body: JSON.stringify({section, fields})});
-  if (r && r.success) showToast(r.message, 'success');
+  if (r && r.success) {
+    if (section === 'persona') {
+      const hint = document.getElementById('co-s-hint');
+      if (hint) {
+        const email = hint.dataset.email || '';
+        hint.textContent = (fields.company || '') + (email ? ' · ' + email : '');
+      }
+    }
+    showToast(r.message, 'success');
+  }
   else showToast((r && r.message) || 'Couldn\'t save.', 'error');
 }
 
