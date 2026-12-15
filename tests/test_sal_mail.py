@@ -196,11 +196,11 @@ async def test_multi_inbox_sal_connect_lifecycle_and_thread_immutability(monkeyp
     empty = await load_inboxes(store, cfg, {}, SalMailProvider(cfg, {}))
     assert list(empty.inboxes.keys()) == []
 
-    # 1 connected Sal inbox -> several == False
+    # 1 connected Sal inbox -> several == True so Sender/Handler route via Inboxes (never bare MAIN)
     id1 = await connect_sal_mailbox(store, cfg, account_id="sal-1", address="sales1@tryhp.com", display_name="Neil", warmup_started_at="")
     one = await load_inboxes(store, cfg, {}, SalMailProvider(cfg, {}))
     assert MAIN not in one.inboxes
-    assert one.several is False
+    assert one.several is True
     assert one.get(id1).connected is True
 
     # Connect second Sal inbox -> several == True
@@ -409,6 +409,42 @@ async def test_save_discovery_provider_key_updates_env_and_provider_menu(tmp_pat
     serper = next(p for p in provider_menu(load_env().model_dump()) if p["key"] == "serper")
     assert serper["configured"] is True
     assert serper["signup_url"] == "https://serper.dev"
+
+
+@pytest.mark.asyncio
+async def test_single_sal_inbox_routes_through_inboxes_in_sender_and_handler(tmp_path, monkeypatch):
+    from sellbird.config import SellbirdConfig
+    from sellbird.integrations.sal_mail import SalMailProvider
+    from sellbird.mailboxes import MailboxStore, connect_sal_mailbox, load_inboxes
+
+    store = MailboxStore(db_path=str(tmp_path / "sellbird.db"))
+    await store.init_db()
+
+    cfg = SellbirdConfig(
+        persona={"name": "Neil", "company": "HelloPartner.ai", "role": "Founder", "email": "", "linkedin": "", "tone": "direct"},
+        product={"name": "Sal", "description": "Local AI", "pricing": "$9.99", "key_benefits": [], "objection_responses": {}},
+        icp={"industries": ["SaaS"], "company_size": "1-10", "titles": ["Founder"], "geography": ["US"]},
+        channels={"email": {"enabled": True, "provider": "sal", "max_daily_sends": 40, "warmup": {"min_days": 0}}},
+    )
+
+    monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
+    monkeypatch.setenv("SAL_INFERENCE_CONFIG", str(_write_cfg(tmp_path)))
+
+    async def fake_fetch(**kwargs):
+        return True, [{"id": "acc-1", "email": "neil@trysal.app", "is_managed_by_sal": False, "can_send": True}]
+
+    monkeypatch.setattr("sellbird.integrations.sal_mail.fetch_sal_accounts", fake_fetch)
+
+    await connect_sal_mailbox(store, cfg, account_id="acc-1", address="neil@trysal.app", display_name="Neil", warmup_started_at="")
+    inboxes = await load_inboxes(store, cfg, {}, SalMailProvider(cfg, {}))
+    # Single Sal inbox must still route through Inboxes (several=True) so Sender and Handler
+    # never fall back to the unconfigured bare SalMailProvider(account_id="").
+    assert inboxes.several is True
+    assert len(inboxes.sendable()) == 1
+    assert len(inboxes.readers()) == 1
+    assert inboxes.sendable()[0].address == "neil@trysal.app"
+    assert inboxes.sendable()[0].cap == 40
+
 
 
 

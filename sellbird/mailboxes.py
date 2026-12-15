@@ -561,10 +561,8 @@ class Inboxes:
 
     @property
     def several(self) -> bool:
-        """Whether sending routes across more than one inbox."""
-        if MAIN in self.inboxes:
-            return self.routed_mail or any(not i.main for i in self.inboxes.values())
-        return len(self.inboxes) > 1
+        """Whether sending/reading must route through ``self.inboxes`` instead of legacy ``MAIN``."""
+        return self.routed_mail or any(not i.main for i in self.inboxes.values())
 
     def get(self, mailbox_id: str) -> Inbox | None:
         return self.inboxes.get(mailbox_id or MAIN)

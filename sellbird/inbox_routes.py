@@ -148,7 +148,7 @@ async def list_inboxes(request: Request):
     principal = getattr(getattr(request, "state", None), "principal", "")
     resp = {
         "inboxes": out,
-        "several": inboxes.several,
+        "several": len(out) > 1,
         "native": native,
         "provider": provider_name,
         "dry_run": is_sal_dry_run() if provider_name == "sal" else False,
