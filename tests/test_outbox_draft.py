@@ -291,3 +291,51 @@ async def test_clear_pending_drafts_preserves_approved_and_blocks_agent(monkeypa
     assert c_keep.id in remaining_camps
     assert c_drop.id not in remaining_camps
 
+
+@pytest.mark.asyncio
+async def test_agent_outbox_edit_pushes_live_refresh(monkeypatch, tmp_path):
+    import asyncio
+    from sellbird.config import SellbirdConfig
+
+    db_path = tmp_path / "sellbird.db"
+    monkeypatch.setattr(dashboard, "DB_PATH", db_path)
+    monkeypatch.setattr(dashboard, "_nav", dashboard._NavBus())
+    monkeypatch.setattr("sellbird.config.load_config", lambda *a, **kw: SellbirdConfig())
+
+    state = StateManager(db_path=str(db_path))
+    await state.init_db()
+    prospect = Prospect(first_name="Alec", last_name="Lynch", email="alec@designcrowd.example",
+                        email_status="verified", status="queued")
+    prospect.id = await state.add_prospect(prospect)
+    item_id = await state.add_outbox_item(
+        campaign_id="camp-live", prospect_id=prospect.id, to_email=prospect.email,
+        subject="old subject", body="Old body copy.", step=1,
+        send_at="2026-12-15T16:00:00Z", status="pending_review",
+    )
+
+    tab = "tab_live_outbox_1"
+    user_req = _make_request({}, principal="user")
+    first = await dashboard.navigate_next(user_req, after=-1, tab=tab)
+    assert first == {"seq": 0}
+
+    # Human edit should not trigger an agent push
+    human_res = await dashboard.outbox_edit(item_id, _make_request({
+        "subject": "human subject",
+        "body": "Hi Alec,\n\nHuman edited this copy cleanly.\n\nNeil",
+    }, principal="user"))
+    assert isinstance(human_res, dict) and human_res["success"] is True
+    assert dashboard._nav.seq == 0
+
+    # Agent edit wakes a long-polling tab immediately with refresh="outbox" + item_id
+    waiter = asyncio.create_task(dashboard.navigate_next(user_req, after=0, tab=tab))
+    await asyncio.sleep(0.02)
+    agent_res = await dashboard.outbox_edit(item_id, _make_request({
+        "subject": "sal subject",
+        "body": "Hi Alec,\n\nSal revised this copy cleanly for your review.\n\nNeil",
+    }, principal="agent"))
+    assert isinstance(agent_res, dict) and agent_res["success"] is True
+
+    pushed = await asyncio.wait_for(waiter, timeout=1.0)
+    assert pushed == {"seq": 1, "refresh": "outbox", "item_id": item_id}
+
+

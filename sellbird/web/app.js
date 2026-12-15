@@ -6185,6 +6185,19 @@ async function listenForGoTo() {
       goToPage(d.page);
       api('/api/navigate/ack', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({seq: d.seq, tab: NAV_TAB})});
+    } else if (!first && d.refresh === 'outbox') {
+      if (currentTab === 'outbox') {
+        if (_desk.editing) {
+          showToast(agentName() + ' updated a draft in Outbox — save or cancel your edit to see the latest.', '');
+        } else {
+          const same = Boolean(d.item_id && d.item_id === _desk.open);
+          loadOutbox();
+          showToast(same ? 'Draft updated by ' + agentName() + '.' : 'Outbox updated by ' + agentName() + '.', 'success');
+        }
+      } else {
+        api('/api/today').then(t => { if (t && !t.error) applyCounts(t); });
+      }
+      loadAgentReport();
     }
   }
 }

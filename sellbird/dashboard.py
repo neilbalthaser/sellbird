@@ -2562,6 +2562,8 @@ class _NavBus:
     def __init__(self):
         self.seq = 0
         self.page = ""
+        self.refresh = ""
+        self.item_id = ""
         self.tabs: dict[str, float] = {}      # tab id -> last poll (monotonic)
         self.acks: dict[int, set[str]] = {}
         self.changed = asyncio.Event()
@@ -2574,10 +2576,32 @@ class _NavBus:
     def push(self, page: str) -> int:
         self.seq += 1
         self.page = page
+        self.refresh = ""
+        self.item_id = ""
         self.acks = {self.seq: set()}
         old, self.changed = self.changed, asyncio.Event()
         old.set()
         return self.seq
+
+    def push_refresh(self, target: str, item_id: str = "") -> int:
+        self.seq += 1
+        self.page = ""
+        self.refresh = target
+        self.item_id = item_id
+        self.acks = {}
+        old, self.changed = self.changed, asyncio.Event()
+        old.set()
+        return self.seq
+
+    def payload(self) -> dict:
+        if self.page:
+            return {"seq": self.seq, "page": self.page}
+        if self.refresh:
+            out = {"seq": self.seq, "refresh": self.refresh}
+            if self.item_id:
+                out["item_id"] = self.item_id
+            return out
+        return {"seq": self.seq}
 
 
 _nav = _NavBus()
@@ -2701,14 +2725,14 @@ async def navigate_next(request: Request, after: int = -1, tab: str = ""):
     if after < 0 or after > _nav.seq:
         return {"seq": _nav.seq}
     if _nav.seq > after:
-        return {"seq": _nav.seq, "page": _nav.page}
+        return _nav.payload()
     event = _nav.changed
     try:
         await asyncio.wait_for(event.wait(), timeout=_NavBus.LISTEN_SECONDS)
     except asyncio.TimeoutError:
         pass
     _nav.tabs[tab] = time.monotonic()
-    return {"seq": _nav.seq, "page": _nav.page} if _nav.seq > after else {"seq": _nav.seq}
+    return _nav.payload() if _nav.seq > after else {"seq": _nav.seq}
 
 
 @app.post("/api/navigate/ack")
@@ -3406,6 +3430,8 @@ async def outbox_draft(request: Request):
             who,
             {"outbox_id": item_id, "to": to_email, "to_email": to_email, "subject": subject, "kind": kind},
         )
+        if principal == "agent":
+            _nav.push_refresh("outbox", item_id)
         return {
             "success": True,
             "id": item_id,
@@ -3553,6 +3579,8 @@ async def outbox_edit(item_id: str, request: Request):
                 "old_body": item.get("body", ""),
             },
         )
+        if is_agent:
+            _nav.push_refresh("outbox", item_id)
         return {"success": True, "id": item_id, "status": "pending_review"}
     except Exception as e:
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)
