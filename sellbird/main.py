@@ -172,7 +172,8 @@ async def decide_next_action(
     stayed open, and one waiting on the prospect can stay open for weeks.
     """
     if summary is None:
-        summary = await state.get_state_summary()
+        send_to_risky = bool(getattr(getattr(getattr(config, "channels", None), "email", None), "send_to_risky", False))
+        summary = await state.get_state_summary(send_to_risky=send_to_risky)
 
     # Only prospects the Writer can draft for trigger writing: one with a
     # guessed email stays 'new' for good, and counting it starved Scout.
@@ -429,7 +430,8 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
                 action = "quiet_hours_send"
             else:
                 logger.info("Checking pipeline state...")
-                summary = await state.get_state_summary()
+                send_to_risky = bool(getattr(getattr(getattr(config, "channels", None), "email", None), "send_to_risky", False))
+                summary = await state.get_state_summary(send_to_risky=send_to_risky)
                 action = await decide_next_action(brain, state, config, summary=summary)
 
             _PHASE_LABELS = {

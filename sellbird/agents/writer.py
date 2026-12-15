@@ -23,7 +23,7 @@ from sellbird.email_style import (
 from sellbird.humanize import humanize, humanizer_enabled
 from sellbird.integrations.mail_provider import NATIVE_PROVIDERS
 from sellbird.models.campaign import Campaign, EmailStep
-from sellbird.state import WRITABLE_EMAIL_STATUSES, StateManager
+from sellbird.state import StateManager, writable_email_statuses
 from sellbird.sending_mode import sync_sending_mode
 from sellbird.site_facts import site_facts
 from sellbird.startups import startup_facts
@@ -252,12 +252,14 @@ class Writer:
             logger.info("Writer: No new prospects to write for.")
             return
 
-        # Only write for prospects we can actually deliver to. Guessed and
-        # invalid addresses are skipped so we don't spend Claude calls (or
-        # sending reputation) on mail that will bounce.
+        # Only write for prospects we can actually deliver to. Guessed,
+        # invalid, and (unless channels.email.send_to_risky is True) catch-all
+        # risky addresses are skipped so Writer and Sender obey the same rule.
+        send_to_risky = bool(getattr(getattr(getattr(self.config, "channels", None), "email", None), "send_to_risky", False))
+        allowed_statuses = writable_email_statuses(send_to_risky)
         prospects_with_email = [
             p for p in new_prospects
-            if p.email and (p.email_status or "guess") in WRITABLE_EMAIL_STATUSES
+            if p.email and (p.email_status or "guess") in allowed_statuses
         ]
         # Someone at their company already replied: no cold email to write.
         prospects_with_email = [
@@ -266,7 +268,8 @@ class Writer:
         ]
         if not prospects_with_email:
             logger.info(
-                "Writer: No prospects with deliverable (verified/risky) emails yet."
+                "Writer: No prospects with deliverable (%s) emails yet.",
+                "/".join(allowed_statuses),
             )
             return
 

@@ -375,3 +375,44 @@ async def test_agent_outbox_edit_pushes_live_refresh(monkeypatch, tmp_path):
     assert pushed == {"seq": 1, "refresh": "outbox", "item_id": item_id}
 
 
+@pytest.mark.asyncio
+async def test_writer_and_state_respect_send_to_risky(tmp_path):
+    from unittest.mock import AsyncMock
+    from sellbird.agents.writer import Writer
+    from sellbird.config import SellbirdConfig
+    from sellbird.state import writable_email_statuses
+
+    assert writable_email_statuses(False) == ("verified",)
+    assert writable_email_statuses(True) == ("verified", "risky")
+
+    db_path = tmp_path / "sellbird.db"
+    state = StateManager(db_path=str(db_path))
+    await state.init_db()
+
+    p_risky = Prospect(first_name="Matt", last_name="Aitken", email="matt@revnu.example",
+                       email_status="risky", status="new")
+    await state.add_prospect(p_risky)
+
+    # With send_to_risky=False (default), risky prospect is neither countable nor writable
+    assert await state.count_writable_prospects(send_to_risky=False) == 0
+    assert await state.count_recent_unusable_prospects(send_to_risky=False) == 1
+    assert (await state.get_state_summary(send_to_risky=False))["writable_prospects"] == 0
+
+    # With send_to_risky=True, risky prospect IS countable and writable
+    assert await state.count_writable_prospects(send_to_risky=True) == 1
+    assert await state.count_recent_unusable_prospects(send_to_risky=True) == 0
+    assert (await state.get_state_summary(send_to_risky=True))["writable_prospects"] == 1
+
+    # Writer.run() must exit early without invoking the brain when only risky prospects exist and send_to_risky=False
+    from types import SimpleNamespace
+    cfg = SimpleNamespace(
+        channels=SimpleNamespace(email=SimpleNamespace(send_to_risky=False, min_write_score=0))
+    )
+    brain = AsyncMock()
+    writer = Writer(brain=brain, state=state, config=cfg)
+    await writer.run()
+    brain.complete.assert_not_called()
+    assert await state.get_outbox(status="pending_review") == []
+
+
+
