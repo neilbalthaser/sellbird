@@ -309,3 +309,80 @@ def test_save_company_persona_updates_company_name(tmp_path):
     assert view["persona"]["name"] == "Neil Balthaser"
 
 
+def test_trainer_preserves_sal_persona_with_blank_email():
+    from sellbird.trainer import merge_trained_config
+
+    existing = {
+        "persona": {
+            "name": "Neil Balthaser",
+            "company": "HelloPartner.ai",
+            "role": "Founder",
+            "email": "",
+            "linkedin": "",
+            "tone": "direct, peer-to-peer",
+        },
+        "channels": {"email": {"provider": "sal", "max_daily_sends": 10}},
+    }
+    learned = {
+        "persona": {
+            "name": "Alex",
+            "company": "HelloPartner",
+            "role": "Business Development",
+            "email": "alex@hellopartner.ai",
+            "linkedin": "linkedin.com/in/alex-hellopartner-ai",
+            "tone": "professional",
+        },
+        "product": {"name": "Sal", "description": "Local AI", "pricing": "$9.99", "key_benefits": [], "objection_responses": {}},
+        "icp": {"industries": ["SaaS"], "company_size": "1-10", "titles": ["Founder"], "geography": ["US"]},
+    }
+    merged = merge_trained_config(learned, existing)
+    assert merged["persona"]["name"] == "Neil Balthaser"
+    assert merged["persona"]["role"] == "Founder"
+    assert merged["persona"]["email"] == ""
+    assert merged["persona"]["company"] == "HelloPartner"
+    assert merged["channels"]["email"]["provider"] == "sal"
+
+
+def test_save_company_skills_writes_and_clears_markdown(tmp_path):
+    from sellbird.offer import save_company_skills
+
+    saved = save_company_skills(
+        tmp_path,
+        {"knowledge": "# Sal Knowledge\nLocal AI.", "competitors": "# vs Cloud AI\nRuns locally."},
+    )
+    assert "Local AI." in saved["knowledge"]
+    assert (tmp_path / "skills" / "product_knowledge.md").read_text(encoding="utf-8").strip() == "# Sal Knowledge\nLocal AI."
+    assert (tmp_path / "skills" / "competitive_intel.md").read_text(encoding="utf-8").strip() == "# vs Cloud AI\nRuns locally."
+
+    save_company_skills(tmp_path, {"competitors": ""})
+    assert not (tmp_path / "skills" / "competitive_intel.md").exists()
+
+    with pytest.raises(ValueError):
+        save_company_skills(tmp_path, {"evil": "../escape"})
+
+
+@pytest.mark.asyncio
+async def test_company_train_route_rejects_agent_and_invalid_url():
+    from types import SimpleNamespace
+    from sellbird import dashboard
+
+    async def _json_body(payload):
+        async def _json():
+            return payload
+        return SimpleNamespace(
+            headers={"content-type": "application/json"},
+            json=_json,
+            state=SimpleNamespace(principal="pane"),
+        )
+
+    agent_req = await _json_body({"url": "https://hellopartner.ai"})
+    agent_req.state.principal = "agent"
+    resp = await dashboard.start_company_train(agent_req)
+    assert resp.status_code == 403
+
+    bad_req = await _json_body({"url": "not-a-domain"})
+    resp2 = await dashboard.start_company_train(bad_req)
+    assert resp2.status_code == 400
+
+
+

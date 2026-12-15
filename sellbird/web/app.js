@@ -6142,16 +6142,32 @@ async function loadCompany() {
     </div>
   </section>
 
-  ${data.knowledge || data.competitors ? `<section class="card company-card" aria-labelledby="co-learned-h">
+  <section class="card company-card" aria-labelledby="co-learned-h">
     <div class="company-card-head"><h3 id="co-learned-h">What Sellbird learned from your site</h3>
-      <span class="hint">From training. Retrain with <code>sellbird train &lt;url&gt;</code></span></div>
-    ${data.knowledge ? `<details class="company-learned"><summary>Product knowledge</summary><pre>${ce(data.knowledge)}</pre></details>` : ''}
-    ${data.competitors ? `<details class="company-learned"><summary>Competitors</summary><pre>${ce(data.competitors)}</pre></details>` : ''}
-  </section>` : ''}`;
+      <span class="hint">Used by Sellbird when scoring leads, drafting emails, and handling replies</span></div>
+    <div class="form-group">
+      <label class="form-label" for="co-train-url">Website URL <span class="hint">crawls your site to populate product, ICP, objections, and knowledge</span></label>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input class="form-input" id="co-train-url" type="url" value="${ce(data.trained_url || '')}" placeholder="https://yourcompany.com" style="flex:1">
+        <button class="btn btn-secondary btn-sm" id="co-train-btn" onclick="trainFromWebsite()">${data.knowledge ? 'Retrain from website' : 'Train from website'}</button>
+      </div>
+      <div id="co-train-status" class="hint" style="margin-top:6px;display:none"></div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="co-k-product">Product knowledge <span class="hint">saved to skills/product_knowledge.md</span></label>
+      <textarea class="form-input" id="co-k-product" rows="8" placeholder="Key facts about your product, who it's for, core advantages, and positioning...">${ce(data.knowledge || '')}</textarea>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="co-k-competitors">Competitors <span class="hint">saved to skills/competitive_intel.md</span></label>
+      <textarea class="form-input" id="co-k-competitors" rows="6" placeholder="Competitors, alternatives prospects use today, and how you compare...">${ce(data.competitors || '')}</textarea>
+    </div>
+    <div class="offer-actions"><button class="btn btn-primary btn-sm" onclick="saveCompanySection('skills')">Save</button></div>
+  </section>`;
   _offerIdeas = (o.entry_ideas || []).map(x => ({offer: x}));
   renderOfferIdeas();
   const badge = document.getElementById('nav-company');
   if (badge) badge.textContent = o.proposed ? '1' : '';
+  pollCompanyTrainStatus(true);
 }
 
 function objectionRow(k, v, i) {
@@ -6191,6 +6207,8 @@ async function saveCompanySection(section, objectionsOnly) {
   } else if (section === 'offer') {
     fields = {booking_url: v('co-o-booking').trim()};
     if (fields.booking_url && !/^https:\/\//i.test(fields.booking_url)) { showToast('A booking link starts with https://', 'error'); return; }
+  } else if (section === 'skills') {
+    fields = {knowledge: v('co-k-product'), competitors: v('co-k-competitors')};
   }
   const r = await api('/api/company', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                        body: JSON.stringify({section, fields})});
@@ -6202,9 +6220,80 @@ async function saveCompanySection(section, objectionsOnly) {
         hint.textContent = (fields.company || '') + (email ? ' · ' + email : '');
       }
     }
+    if (section === 'skills') {
+      loadSetup();
+    }
     showToast(r.message, 'success');
   }
   else showToast((r && r.message) || 'Couldn\'t save.', 'error');
+}
+
+let _companyTrainTimer = null;
+
+async function trainFromWebsite() {
+  const input = document.getElementById('co-train-url');
+  const btn = document.getElementById('co-train-btn');
+  const statusEl = document.getElementById('co-train-status');
+  const url = (input ? input.value : '').trim();
+  if (!url) {
+    showToast('Enter a website URL first.', 'error');
+    if (input) input.focus();
+    return;
+  }
+  const hasExisting = Boolean(
+    (_company && _company.product && (_company.product.description || '').trim()) ||
+    (_company && _company.knowledge && _company.knowledge.trim()) ||
+    (_company && _company.competitors && _company.competitors.trim()) ||
+    (_company && _company.icp && ((_company.icp.industries || []).length || (_company.icp.titles || []).length))
+  );
+  if (hasExisting) {
+    const ok = confirm(
+      'Training from ' + url + ' will overwrite Product, ICP, Objections, Product knowledge, and Competitors.\n\n' +
+      'Your Offer, Sender, Inboxes, Compliance, and Sending limits will be kept.\n\nContinue?'
+    );
+    if (!ok) return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = 'Training…'; }
+  if (statusEl) { statusEl.style.display = 'block'; statusEl.textContent = 'Starting website crawl…'; }
+  const r = await api('/api/company/train', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({url})
+  });
+  if (!r || !r.success) {
+    showToast((r && r.message) || 'Could not start training.', 'error');
+    if (btn) { btn.disabled = false; btn.textContent = (_company && _company.knowledge) ? 'Retrain from website' : 'Train from website'; }
+    if (statusEl && r && r.message) statusEl.textContent = r.message;
+    return;
+  }
+  pollCompanyTrainStatus(false);
+}
+
+async function pollCompanyTrainStatus(initialCheck) {
+  if (_companyTrainTimer) { clearTimeout(_companyTrainTimer); _companyTrainTimer = null; }
+  const st = await api('/api/company/train/status');
+  if (!st) return;
+  const btn = document.getElementById('co-train-btn');
+  const statusEl = document.getElementById('co-train-status');
+  if (st.running) {
+    if (btn) { btn.disabled = true; btn.textContent = 'Training…'; }
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.textContent = (st.step ? `[${st.step}/${st.total || 6}] ` : '') + (st.message || 'Training…');
+    }
+    _companyTrainTimer = setTimeout(() => pollCompanyTrainStatus(false), 1500);
+    return;
+  }
+  if (initialCheck) return;
+  if (st.error) {
+    if (btn) { btn.disabled = false; btn.textContent = (_company && _company.knowledge) ? 'Retrain from website' : 'Train from website'; }
+    if (statusEl) { statusEl.style.display = 'block'; statusEl.textContent = st.error; }
+    showToast(st.error, 'error');
+  } else if (st.summary) {
+    showToast(st.message || 'Training complete.', 'success');
+    await loadCompany();
+    loadSetup();
+  }
 }
 
 function renderOfferIdeas() {

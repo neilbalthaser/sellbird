@@ -981,37 +981,122 @@ async def save_offer_route(request: Request):
                        else "Saved. With no offer, first emails end with a question."}
 
 
+_train_task: asyncio.Task | None = None
+_train_status: dict = {
+    "running": False,
+    "step": 0,
+    "total": 6,
+    "message": "",
+    "error": "",
+    "url": "",
+    "summary": None,
+}
+
+
 @app.get("/api/company")
 async def get_company():
     """Your company: everything Sellbird writes from, and any offer your agent proposed."""
     from sellbird.config import load_config
-    from sellbird.offer import PROPOSED_KEY, company_view
+    from sellbird.offer import PROPOSED_KEY, TRAINED_URL_KEY, company_view
     try:
         state = _state()
         await state.init_db()
         raw = await state.get_setting(PROPOSED_KEY)
         proposed = json.loads(raw) if raw else None
-        return company_view(load_config(), PROJECT_ROOT, proposed)
+        trained_url = await state.get_setting(TRAINED_URL_KEY) or ""
+        return company_view(load_config(), PROJECT_ROOT, proposed, trained_url=trained_url)
     except Exception as e:
         return JSONResponse({"error": f"Couldn't read your config: {e}"}, status_code=500)
 
 
 @app.post("/api/company")
 async def save_company_route(request: Request):
-    """Save one edited section of Your company to the config file."""
-    from sellbird.offer import save_company
+    """Save one edited section of Your company to the config file or skills/."""
+    from sellbird.offer import save_company, save_company_skills
     body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
     section = str((body or {}).get("section") or "")
     fields = (body or {}).get("fields")
     if not isinstance(fields, dict) or not fields:
         return JSONResponse({"success": False, "message": "Nothing to save."}, status_code=400)
     try:
+        if section == "skills":
+            save_company_skills(PROJECT_ROOT, fields)
+            return {"success": True, "message": "Saved. New drafts use this right away."}
         save_company(_offer_config_file(), section, fields)
     except ValueError as e:
         return JSONResponse({"success": False, "message": f"Not saved: {e}."}, status_code=400)
     except Exception as e:
         return JSONResponse({"success": False, "message": f"Couldn't save: {e}"}, status_code=500)
     return {"success": True, "message": "Saved. New emails use it from the next draft."}
+
+
+@app.get("/api/company/train/status")
+async def get_company_train_status():
+    """Live progress of an active or recent website training run."""
+    return dict(_train_status)
+
+
+@app.post("/api/company/train")
+async def start_company_train(request: Request):
+    """Crawl a public website and train Sellbird's product, ICP, objections, and knowledge."""
+    global _train_task
+    from urllib.parse import urlparse
+    from sellbird.offer import TRAINED_URL_KEY
+    from sellbird.trainer import Trainer, _normalize_start_url
+
+    if getattr(request.state, "principal", "") == "agent":
+        return JSONResponse({"success": False, "message": "Website training requires your click."}, status_code=403)
+    if _train_task is not None and not _train_task.done():
+        return JSONResponse({"success": False, "message": "Training is already running.", "status": dict(_train_status)}, status_code=409)
+
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    raw_url = str((body or {}).get("url") or "").strip()
+    if not raw_url:
+        return JSONResponse({"success": False, "message": "Enter a website URL first."}, status_code=400)
+
+    normalized = _normalize_start_url(raw_url)
+    parsed = urlparse(normalized)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or "." not in parsed.netloc:
+        return JSONResponse({"success": False, "message": "Enter a valid public website URL like https://yourcompany.com."}, status_code=400)
+
+    state = _state()
+    await state.init_db()
+    await state.set_setting(TRAINED_URL_KEY, normalized)
+
+    _train_status.update({
+        "running": True,
+        "step": 1,
+        "total": 6,
+        "message": f"Starting crawl of {parsed.netloc}…",
+        "error": "",
+        "url": normalized,
+        "summary": None,
+    })
+
+    config_target = str(_offer_config_file())
+
+    async def _run_train():
+        def _on_progress(step: int, total: int, message: str):
+            _train_status["step"] = step
+            _train_status["total"] = total
+            _train_status["message"] = message
+
+        try:
+            trainer = Trainer(state=_state())
+            await trainer.train(normalized, output_path=config_target, max_pages=25, on_progress=_on_progress)
+            if trainer.last_summary:
+                _train_status["summary"] = trainer.last_summary
+                _train_status["message"] = f"Trained from {trainer.last_summary['url']} ({trainer.last_summary['pages']} pages)."
+            else:
+                _train_status["error"] = trainer.last_error or "Training did not complete. Check the URL and try again."
+        except Exception as e:
+            logger.exception("Website training failed")
+            _train_status["error"] = f"Training failed: {e}"
+        finally:
+            _train_status["running"] = False
+
+    _train_task = asyncio.create_task(_run_train())
+    return {"success": True, "status": dict(_train_status)}
 
 
 @app.post("/api/offer/propose")

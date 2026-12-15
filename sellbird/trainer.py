@@ -348,11 +348,20 @@ UNTRAINED_COMPANY = "Your Company"
 
 
 def _persona_untrained(persona) -> bool:
-    return (
-        not isinstance(persona, dict)
-        or persona.get("company") == UNTRAINED_COMPANY
-        or not persona.get("email")
-    )
+    if not isinstance(persona, dict):
+        return True
+    company = str(persona.get("company") or "").strip()
+    if company == UNTRAINED_COMPANY:
+        return True
+    email = str(persona.get("email") or "").strip()
+    if email:
+        return False
+    # Sal-backed workspaces leave persona.email blank because sending addresses
+    # live in Set up -> Inboxes. Preserve any already-configured sender identity.
+    name = str(persona.get("name") or "").strip()
+    if (name and name != "Alex") or (company and company != UNTRAINED_COMPANY):
+        return False
+    return True
 
 
 def merge_trained_config(learned: dict, existing: dict | None) -> dict:
@@ -453,19 +462,22 @@ def write_trained_config(learned: dict, path: Path) -> dict:
 
 
 class Trainer:
-    def __init__(self, brain_config: BrainConfig | None = None):
+    def __init__(self, brain_config: BrainConfig | None = None, state: StateManager | None = None):
         # Without an explicit choice, train with whatever provider the
         # existing config selects (Claude when none does).
         self.brain_config = brain_config or load_brain_config()
-        self.state = StateManager()
+        self.state = state or StateManager()
         self.brain = Brain(self.state, self.brain_config)
         self.scraped_pages: dict[str, str] = {}
+        self.last_error: str = ""
+        self.last_summary: dict | None = None
 
     async def train(
         self,
         url: str,
         output_path: str = "sellbird.local.yaml",
         max_pages: int = 100,
+        on_progress=None,
     ):
         """Train Sellbird on a product website.
 
@@ -474,6 +486,15 @@ class Trainer:
         3. Extract product info, ICP, objections, competitive intel
         4. Generate complete config + product knowledge skill
         """
+        def _progress(step: int, message: str):
+            if on_progress is not None:
+                try:
+                    on_progress(step, 6, message)
+                except Exception:
+                    pass
+
+        self.last_error = ""
+        self.last_summary = None
         load_dotenv()
         await self.state.init_db()
 
@@ -481,6 +502,7 @@ class Trainer:
         parsed = urlparse(url)
         domain = parsed.netloc
         if not domain:
+            self.last_error = f"'{url}' doesn't look like a valid URL. Try something like https://yourcompany.com."
             print(f"\nERROR: '{url}' doesn't look like a valid URL.")
             print("Try something like: https://yourcompany.com")
             return None
@@ -493,6 +515,7 @@ class Trainer:
         print(f"{'='*60}\n")
 
         # Step 1: Deep crawl
+        _progress(1, f"Crawling {domain}…")
         cf_account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID", "")
         cf_api_token = os.getenv("CLOUDFLARE_API_TOKEN", "")
 
@@ -510,34 +533,41 @@ class Trainer:
 
         if not self.scraped_pages:
             if getattr(crawler, "blocked", False):
+                self.last_error = f"{base_url} points to a local or private address. Train on a public website instead."
                 print(f"\nERROR: {base_url} points to a local or private address. Sellbird only")
                 print("learns from public websites, so it never reaches into your own network.")
                 print("Train on the live public site instead.")
             else:
+                self.last_error = f"Could not scrape any pages from {base_url}. Check the URL and try again."
                 print("\nERROR: Could not scrape any pages. Check the URL.")
             return None
 
         print(f"      Done! Crawled {len(self.scraped_pages)} pages.\n")
 
         # Step 2: Extract product information
+        _progress(2, f"Analyzing {len(self.scraped_pages)} crawled pages…")
         print("[2/6] Analyzing product information...")
         product_info = await self._extract_product_info()
         if not product_info:
+            self.last_error = "Could not extract product information from the crawled pages."
             print("ERROR: Could not extract product information.")
             return None
         print(f"      Found: {product_info.get('product_name', 'Unknown Product')}\n")
 
         # Step 3: Identify ICP
+        _progress(3, "Identifying ideal customer profile…")
         print("[3/6] Identifying ideal customer profile...")
         icp_info = await self._extract_icp()
         print(f"      Target: {', '.join(icp_info.get('industries', ['Unknown']))}\n")
 
         # Step 4: Competitive analysis
+        _progress(4, "Analyzing competitive landscape…")
         print("[4/6] Analyzing competitive landscape...")
         competitive_intel = await self._extract_competitive_intel(product_info)
         print(f"      Identified {len(competitive_intel.get('competitors', []))} competitors.\n")
 
         # Step 5: Generate objection responses
+        _progress(5, "Generating objection handling playbook…")
         print("[5/6] Generating objection handling playbook...")
         objections = await self._generate_objections(
             product_info,
@@ -545,6 +575,7 @@ class Trainer:
         )
 
         if not objections:
+            self.last_error = "Could not generate a valid objection playbook. Existing configuration was not modified."
             print("\nERROR: Could not generate a valid objection playbook.")
             print("Training stopped. Existing configuration was not modified.")
             return None
@@ -552,6 +583,7 @@ class Trainer:
         print(f"      Prepared {len(objections)} objection responses.\n")
 
         # Step 6: Generate config + skills
+        _progress(6, "Saving config, product knowledge, and battle cards…")
         print("[6/6] Building configuration and product knowledge...")
         config = self._build_config(product_info, icp_info, objections, domain)
 
@@ -569,6 +601,14 @@ class Trainer:
         # Generate competitive battle cards skill
         if competitive_intel.get("competitors"):
             await self._generate_battle_cards(product_info, competitive_intel)
+
+        self.last_summary = {
+            "url": base_url,
+            "pages": len(self.scraped_pages),
+            "product": config["product"]["name"],
+            "company": config["persona"]["company"],
+            "competitors": len(competitive_intel.get("competitors", [])),
+        }
 
         print(f"\n{'='*60}")
         print(f"  Training complete!")
@@ -900,6 +940,7 @@ Do NOT pursue prospects who:
 """
 
         skills_path = PROJECT_ROOT / "skills" / "product_knowledge.md"
+        skills_path.parent.mkdir(parents=True, exist_ok=True)
         skills_path.write_text(knowledge, encoding="utf-8")
         print(f"      Generated: skills/product_knowledge.md")
 
@@ -948,6 +989,7 @@ What prospects do instead of buying a solution like ours:
 """
 
         skills_path = PROJECT_ROOT / "skills" / "competitive_intel.md"
+        skills_path.parent.mkdir(parents=True, exist_ok=True)
         skills_path.write_text(cards, encoding="utf-8")
         print(f"      Generated: skills/competitive_intel.md")
 

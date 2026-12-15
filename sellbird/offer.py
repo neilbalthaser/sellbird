@@ -165,6 +165,12 @@ def save_offer(config_file: Path, entry: str, ideas: list[str] | None = None) ->
 # ── Your company: everything Sellbird writes from, in one place ──────────
 
 PROPOSED_KEY = "offer_proposed"
+TRAINED_URL_KEY = "company_trained_url"
+MAX_SKILL_CHARS = 50000
+SKILL_FILES = {
+    "knowledge": "product_knowledge.md",
+    "competitors": "competitive_intel.md",
+}
 
 # What the Your company tab may change, per config section, and each field's type.
 EDITABLE = {
@@ -190,7 +196,16 @@ def _skill_text(root: Path, name: str) -> str:
         return ""
 
 
-def company_view(config, root: Path, proposed: dict | None = None) -> dict:
+def _default_trained_url(config) -> str:
+    domains = getattr(getattr(getattr(config, "channels", None), "email", None), "link_domains", None) or []
+    for d in domains:
+        cleaned = str(d or "").strip()
+        if cleaned:
+            return cleaned if cleaned.startswith(("http://", "https://")) else f"https://{cleaned}"
+    return ""
+
+
+def company_view(config, root: Path, proposed: dict | None = None, trained_url: str = "") -> dict:
     """Your company as the tab shows it: what you sell, to whom, the offer,
     the sender, objections, and what training wrote about the product."""
     p, s, icp = config.product, config.persona, config.icp
@@ -207,7 +222,31 @@ def company_view(config, root: Path, proposed: dict | None = None) -> dict:
                        "opt_out_line": _compliance(config).opt_out_line},
         "knowledge": _skill_text(root, "product_knowledge"),
         "competitors": _skill_text(root, "competitive_intel"),
+        "trained_url": str(trained_url or "").strip() or _default_trained_url(config),
     }
+
+
+def save_company_skills(root: Path, fields: dict) -> dict:
+    """Save editable Product knowledge and Competitors markdown files under skills/."""
+    import os
+
+    unknown = sorted(set(fields) - set(SKILL_FILES))
+    if unknown:
+        raise ValueError(f"can't edit {', '.join(unknown)} here")
+    skills_dir = Path(root) / "skills"
+    skills_dir.mkdir(parents=True, exist_ok=True)
+    saved = {}
+    for key, value in fields.items():
+        text = str(value or "").replace("\r\n", "\n").strip()[:MAX_SKILL_CHARS]
+        target = skills_dir / SKILL_FILES[key]
+        if text:
+            tmp = target.with_name(target.name + ".tmp")
+            tmp.write_text(text + "\n", encoding="utf-8")
+            os.replace(tmp, target)
+        else:
+            target.unlink(missing_ok=True)
+        saved[key] = text
+    return saved
 
 
 def _compliance(config):
