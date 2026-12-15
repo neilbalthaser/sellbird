@@ -2808,6 +2808,25 @@ async def get_person(prospect_id: str):
     return record
 
 
+@app.delete("/api/prospects/{prospect_id}")
+async def delete_person(prospect_id: str, request: Request):
+    """Remove a person from People (human-only; cancels unsent drafts, preserves suppressions)."""
+    if getattr(request.state, "principal", "") == "agent":
+        return _refuse("Removing a person requires your click.", 403)
+    state = _state()
+    await state.init_db()
+    removed = await state.delete_prospect(prospect_id)
+    if removed is None:
+        return _refuse("No such person.", 404)
+    who = " ".join(x for x in (removed.get("first_name"), removed.get("last_name")) if x) or removed.get("email") or prospect_id
+    await state.log_action(
+        action_type="prospect_removed",
+        agent="dashboard",
+        details={"prospect_id": prospect_id, "name": who, "email": removed.get("email", "")},
+    )
+    return {"success": True, "removed": removed}
+
+
 @app.post("/api/prospects/{prospect_id}/deal")
 async def set_person_deal(prospect_id: str, request: Request):
     """Change the deal on a person. Any of {"value": 4000, "next_step": "...",

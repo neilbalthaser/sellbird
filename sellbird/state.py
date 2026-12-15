@@ -1041,6 +1041,57 @@ class StateManager:
         if implied:
             await self.set_stage(prospect_id, implied, reason=f"status: {status}")
 
+    async def delete_prospect(self, prospect_id: str) -> dict | None:
+        """Remove a prospect, cancel any unsent drafts, and clean up references.
+
+        Suppressions are preserved so opt-outs remain honored even if a contact
+        record is deleted. Returns a summary dict or None if not found.
+        """
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT id, first_name, last_name, email, company FROM prospects WHERE id = ?",
+                (prospect_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+            if row is None:
+                return None
+            removed = dict(row)
+
+            await db.execute(
+                "UPDATE outbox SET status = 'cancelled', error = 'prospect removed' "
+                "WHERE prospect_id = ? AND status IN ('pending_review', 'approved')",
+                (prospect_id,),
+            )
+            await db.execute("UPDATE outbox SET prospect_id = '' WHERE prospect_id = ?", (prospect_id,))
+            await db.execute("DELETE FROM stage_events WHERE prospect_id = ?", (prospect_id,))
+            await db.execute("DELETE FROM meetings WHERE prospect_id = ?", (prospect_id,))
+            await db.execute("DELETE FROM observations WHERE prospect_id = ?", (prospect_id,))
+            await db.execute("UPDATE conversations SET prospect_id = NULL WHERE prospect_id = ?", (prospect_id,))
+            for tbl in ("leads", "mentions", "consents", "texts"):
+                await db.execute(f"UPDATE {tbl} SET prospect_id = '' WHERE prospect_id = ?", (prospect_id,))
+
+            async with db.execute(
+                "SELECT id, prospect_ids_json FROM campaigns WHERE prospect_ids_json LIKE ?",
+                (f"%{prospect_id}%",),
+            ) as cursor:
+                campaign_rows = await cursor.fetchall()
+            for crow in campaign_rows:
+                try:
+                    ids = json.loads(crow["prospect_ids_json"] or "[]")
+                except ValueError:
+                    continue
+                if isinstance(ids, list) and prospect_id in ids:
+                    filtered = [pid for pid in ids if pid != prospect_id]
+                    await db.execute(
+                        "UPDATE campaigns SET prospect_ids_json = ? WHERE id = ?",
+                        (json.dumps(filtered), crow["id"]),
+                    )
+
+            await db.execute("DELETE FROM prospects WHERE id = ?", (prospect_id,))
+            await db.commit()
+            return removed
+
     # ── Consent, the do-not-contact list for numbers, and texts ──
 
     async def add_consent(self, *, phone: str, channel: str, status: str, prospect_id: str = "",

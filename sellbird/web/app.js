@@ -5515,7 +5515,8 @@ function personHtml(d) {
       '<div class="form-group"><label class="form-label" for="pd-notes">Notes</label>' +
         '<textarea class="form-input" id="pd-notes" rows="3" maxlength="4000">' + escHtml(p.deal_notes || '') + '</textarea></div>' +
       '<div class="btn-group" style="margin-top:0"><button class="btn btn-primary btn-sm" onclick="savePersonDeal()">Save</button>' +
-        (optedOut ? '' : '<button class="btn btn-secondary btn-sm" onclick="personMeeting()">A meeting is booked</button>') + '</div>' +
+        (optedOut ? '' : '<button class="btn btn-secondary btn-sm" onclick="personMeeting()">A meeting is booked</button>') +
+        '<button class="btn btn-danger btn-sm" style="margin-left:auto" onclick="removePerson()">Remove person</button></div>' +
       '<p class="form-hint">Your agent keeps this up to date too. Moving a stage sends nothing. A booked meeting stops their follow-ups.</p></div>' +
       '<h2>Calls and texts</h2><div class="w">' + consentRow('sms', 'Texts') + consentRow('call', 'Calls') +
         (d.phone_blocked ? r('Do not contact', d.phone_blocked === 'opted_out' ? 'They replied STOP.' : 'Added by hand.', 'Blocked', 'bad') : '') +
@@ -5526,6 +5527,22 @@ function personHtml(d) {
       (texts ? '<h2>Texts</h2><div class="w pad"><div class="thread">' + texts + '</div></div>' : '') +
       (p.personalization_notes ? '<h2>What Sellbird found</h2><div class="w pad"><p class="notes">' + escHtml(p.personalization_notes) + '</p></div>' : '') +
     '</section></div>';
+}
+
+async function removePerson() {
+  if (!_personId || !_person || !_person.person) return;
+  const p = _person.person;
+  const label = [p.first_name, p.last_name].filter(Boolean).join(' ') || p.email || 'this person';
+  if (!confirm('Remove ' + label + ' from People?\n\nAny unsent drafts for them will be cancelled.')) return;
+  const res = await api('/api/prospects/' + encodeURIComponent(_personId), {method: 'DELETE'});
+  if (res && res.success) {
+    showToast('Removed ' + label + '.', 'success');
+    _personId = '';
+    _person = null;
+    goTab('prospects');
+  } else {
+    showToast(failMsg(res, 'Could not remove that person.'), 'error');
+  }
 }
 
 async function savePersonDeal() {

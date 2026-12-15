@@ -446,6 +446,55 @@ async def test_single_sal_inbox_routes_through_inboxes_in_sender_and_handler(tmp
     assert inboxes.sendable()[0].cap == 40
 
 
+@pytest.mark.asyncio
+async def test_delete_prospect_cancels_drafts_cleans_campaigns_and_blocks_agent(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from sellbird import dashboard
+    from sellbird.models.prospect import Prospect
+    from sellbird.state import StateManager
+
+    db_path = tmp_path / "sellbird.db"
+    state = StateManager(db_path=str(db_path))
+    await state.init_db()
+    monkeypatch.setattr(dashboard, "_state", lambda: state)
+
+    prospect = Prospect(
+        first_name="Satya",
+        last_name="Nadella",
+        email="satya@runlayer.com",
+        title="CEO",
+        company="Runlayer",
+        email_status="guess",
+    )
+    pid = await state.add_prospect(prospect)
+    await state.add_suppression("address", "satya@runlayer.com", "manual", source="test")
+    await state.add_outbox_item(
+        campaign_id="camp-1",
+        prospect_id=pid,
+        to_email="satya@runlayer.com",
+        subject="Hello",
+        body="Draft body",
+        step=1,
+        send_at="2026-12-15T00:00:00Z",
+        status="pending_review",
+    )
+
+    agent_req = SimpleNamespace(state=SimpleNamespace(principal="agent"))
+    resp_agent = await dashboard.delete_person(pid, agent_req)
+    assert resp_agent.status_code == 403
+
+    human_req = SimpleNamespace(state=SimpleNamespace(principal="pane"))
+    resp = await dashboard.delete_person(pid, human_req)
+    assert resp["success"] is True
+    assert await state.get_prospect(pid) is None
+    # Unsent draft cancelled and suppression preserved
+    assert await state.is_suppressed("satya@runlayer.com") == "manual"
+    outbox = await state.get_outbox(status="cancelled")
+    assert len(outbox) == 1
+    assert outbox[0]["error"] == "prospect removed"
+
+
+
 
 
 
