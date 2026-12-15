@@ -1261,16 +1261,19 @@ function sigRow(sig) {
     ? '<span class="cost-chip">only recorded above ' +
       Math.round(sig.confidence_floor * 100) + '% confidence</span>' : '';
 
-  const decide = sig.status === 'confirmed'
-    ? '<button class="btn btn-secondary btn-sm" onclick="setSignals([' + jsq(sig.code) +
-        '],\'rejected\')">Turn off</button>'
-    : sig.status === 'rejected'
-      ? '<button class="btn btn-secondary btn-sm" onclick="setSignals([' + jsq(sig.code) +
-          '],\'confirmed\')">Turn on</button>'
-      : '<button class="btn btn-primary btn-sm" onclick="setSignals([' + jsq(sig.code) +
-          '],\'confirmed\')">Confirm</button>' +
-        '<button class="btn btn-secondary btn-sm" onclick="setSignals([' + jsq(sig.code) +
-          '],\'rejected\')">Skip</button>';
+  const nextStatus = sig.status === 'confirmed' ? 'rejected' : 'confirmed';
+  const switchLabel = (sig.status === 'confirmed' ? 'Turn off ' : 'Turn on ') + (sig.label || sig.code);
+  const decide = sig.status === 'proposed'
+    ? '<button class="btn btn-primary btn-sm" onclick="setSignals([' + jsq(sig.code) +
+        '],\'confirmed\')">Confirm</button>' +
+      '<button class="btn btn-secondary btn-sm" onclick="setSignals([' + jsq(sig.code) +
+        '],\'rejected\')">Skip</button>'
+    : '<button type="button" role="switch" class="sig-switch" aria-checked="' +
+        (sig.status === 'confirmed' ? 'true' : 'false') +
+        '" aria-label="' + escHtml(switchLabel) +
+        '" title="' + escHtml(sig.status === 'confirmed' ? 'On — click to turn off' : 'Off — click to turn on') +
+        '" onclick="setSignals([' + jsq(sig.code) + '],' + jsq(nextStatus) +
+        ')"><span class="sig-switch-thumb" aria-hidden="true"></span></button>';
 
   return '<div class="sig-row ' + (sig.status === 'rejected' ? 'rejected' : '') + '">' +
     '<div class="sig-main">' +
