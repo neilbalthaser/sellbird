@@ -6042,6 +6042,20 @@ async function loadCompany() {
   const o = data.offer || {}, p = data.product || {}, icp = data.icp || {}, s = data.persona || {};
   const objections = Object.entries(p.objection_responses || {});
   body.innerHTML = `
+  <section class="card company-card" aria-labelledby="co-site-h">
+    <div class="company-card-head">
+      <h3 id="co-site-h">Your website</h3>
+      <span class="hint">Crawls your site to fill in product, ICP, objections, and knowledge below</span>
+    </div>
+    <div class="form-group" style="margin-bottom:0">
+      <div style="display:flex;gap:8px;align-items:center">
+        <input class="form-input" id="co-train-url" type="url" value="${ce(data.trained_url || '')}" placeholder="https://yourcompany.com" style="flex:1">
+        <button class="btn btn-secondary btn-sm" id="co-train-btn" onclick="trainFromWebsite()">${data.knowledge ? 'Retrain from website' : 'Train from website'}</button>
+      </div>
+      <div id="co-train-status" class="hint" style="margin-top:6px;display:none"></div>
+    </div>
+  </section>
+
   <section class="card company-card" aria-labelledby="co-offer-h">
     <div class="company-card-head">
       <h3 id="co-offer-h">Your offer</h3>
@@ -6143,16 +6157,8 @@ async function loadCompany() {
   </section>
 
   <section class="card company-card" aria-labelledby="co-learned-h">
-    <div class="company-card-head"><h3 id="co-learned-h">What Sellbird learned from your site</h3>
+    <div class="company-card-head"><h3 id="co-learned-h">Product knowledge &amp; competitors</h3>
       <span class="hint">Used by Sellbird when scoring leads, drafting emails, and handling replies</span></div>
-    <div class="form-group">
-      <label class="form-label" for="co-train-url">Website URL <span class="hint">crawls your site to populate product, ICP, objections, and knowledge</span></label>
-      <div style="display:flex;gap:8px;align-items:center">
-        <input class="form-input" id="co-train-url" type="url" value="${ce(data.trained_url || '')}" placeholder="https://yourcompany.com" style="flex:1">
-        <button class="btn btn-secondary btn-sm" id="co-train-btn" onclick="trainFromWebsite()">${data.knowledge ? 'Retrain from website' : 'Train from website'}</button>
-      </div>
-      <div id="co-train-status" class="hint" style="margin-top:6px;display:none"></div>
-    </div>
     <div class="form-group">
       <label class="form-label" for="co-k-product">Product knowledge <span class="hint">saved to skills/product_knowledge.md</span></label>
       <textarea class="form-input" id="co-k-product" rows="8" placeholder="Key facts about your product, who it's for, core advantages, and positioning...">${ce(data.knowledge || '')}</textarea>
