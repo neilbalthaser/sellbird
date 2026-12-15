@@ -230,7 +230,7 @@ class Brain:
         return ""
 
     async def _sal_preflight(self) -> str:
-        """Sal (Local): verify ~/.sal/inference.json exists and /health responds."""
+        """Sal: verify ~/.sal/inference.json exists and /health responds."""
         from sellbird.sal_runtime import SalRuntimeError
 
         try:
@@ -240,6 +240,15 @@ class Brain:
             return self.unavailable
         if self.unavailable:
             await self._mark_available()
+        elif not self._status_synced:
+            # A pause recorded before a restart must not outlive the problem.
+            self._status_synced = True
+            try:
+                stored = parse_brain_status(await self.state.get_setting(BRAIN_STATUS_KEY))
+            except Exception:
+                stored = {}
+            if stored.get("provider") == "sal" and stored.get("status") == "paused":
+                await self._record_status("ok", "")
         return ""
 
     def _fingerprint(self):

@@ -276,6 +276,23 @@ async def record_send_phase(state, held_reason: str):
         logger.warning(f"Couldn't record the send hold: {e}")
 
 
+async def _set_engine_phase(state: StateManager, phase: str, detail: str = "", sleep_seconds: float | None = None):
+    """Record live heartbeat phase in workspace settings for honest UI status."""
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    try:
+        if not phase:
+            await state.set_setting("engine_phase", "")
+            return
+        payload = {"phase": phase, "detail": detail}
+        if sleep_seconds is not None and sleep_seconds > 0:
+            payload["next_at"] = (datetime.now(timezone.utc) + timedelta(seconds=sleep_seconds)).isoformat()
+        await state.set_setting("engine_phase", json.dumps(payload))
+    except Exception:
+        pass
+
+
 async def heartbeat(stop_event: asyncio.Event | None = None):
     """Sellbird's main loop. Wakes up, decides, acts, sleeps. Repeat."""
     if stop_event is None:
@@ -398,6 +415,7 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
                 continue
 
             # 4. Decide what to do (in quiet hours: only read replies and send)
+            await _set_engine_phase(state, "working", "Checking pipeline")
             if send_only:
                 logger.info("Quiet hours: reading replies, then sending what's due "
                             "in recipients' own time zones.")
@@ -407,6 +425,15 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
                 logger.info("Checking pipeline state...")
                 summary = await state.get_state_summary()
                 action = await decide_next_action(brain, state, config, summary=summary)
+
+            _PHASE_LABELS = {
+                "prospect": "Scouting prospects",
+                "write_campaign": "Drafting emails",
+                "send_campaign": "Sending emails",
+                "quiet_hours_send": "Checking replies",
+                "idle": "Updating analytics",
+            }
+            await _set_engine_phase(state, "working", _PHASE_LABELS.get(action, "Working"))
 
             # 5. Execute — run independent agents in parallel where possible
             # Handler is always safe to run alongside other agents
@@ -516,6 +543,7 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
             logger.info(
                 f"Cycle complete. Sleeping for {config.usage.heartbeat_interval_minutes} minutes."
             )
+            await _set_engine_phase(state, "sleeping", "", sleep_seconds=interval)
             if await _interruptible_sleep(interval, stop_event):
                 break
 
@@ -532,9 +560,11 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
                 exc_info=True,
             )
             logger.info(f"Recovering... sleeping {backoff}s before retry.")
+            await _set_engine_phase(state, "sleeping", "Retrying soon", sleep_seconds=backoff)
             if await _interruptible_sleep(backoff, stop_event):
                 break
 
+    await _set_engine_phase(state, "")
     logger.info("Sellbird shutting down. Deals don't close themselves, but I need a break.")
 
 

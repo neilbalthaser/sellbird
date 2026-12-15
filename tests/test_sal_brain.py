@@ -89,3 +89,37 @@ async def test_brain_sal_think_and_usage(tmp_path, monkeypatch):
     assert totals["today"]["input_tokens"] == 120
     assert totals["today"]["output_tokens"] == 35
     assert totals["today"]["cost_usd"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_sal_preflight_clears_stale_paused_status_after_restart(tmp_path, monkeypatch):
+    import json
+    from sellbird.brain import BRAIN_STATUS_KEY, Brain, parse_brain_status
+    from sellbird.config import BrainConfig
+    from sellbird.state import StateManager
+
+    state = StateManager(db_path=str(tmp_path / "sellbird.db"))
+    await state.init_db()
+    await state.set_setting(
+        BRAIN_STATUS_KEY,
+        json.dumps({
+            "provider": "sal",
+            "status": "paused",
+            "reason": "Sal local inference is not running (~/.sal/inference.json not found).",
+            "since": "2026-12-15T04:05:24Z",
+            "kind": "unavailable",
+        }),
+    )
+
+    brain = Brain(state, BrainConfig(provider="sal", model=""))
+
+    async def fake_preflight():
+        return None
+
+    monkeypatch.setattr(brain.sal, "preflight", fake_preflight)
+    err = await brain._sal_preflight()
+    assert err == ""
+    updated = parse_brain_status(await state.get_setting(BRAIN_STATUS_KEY))
+    assert updated["provider"] == "sal"
+    assert updated["status"] == "ok"
+

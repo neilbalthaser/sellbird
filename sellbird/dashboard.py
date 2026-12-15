@@ -1294,19 +1294,47 @@ async def get_feedback(entity_type: str, entity_id: str):
 # ── Sellbird Controls ──
 
 
+async def _read_engine_phase(state, running: bool) -> dict:
+    if not running:
+        return {"phase": "stopped", "detail": "", "next_at": ""}
+    try:
+        raw = await state.get_setting("engine_phase") or ""
+        if raw:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and parsed.get("phase"):
+                return {
+                    "phase": str(parsed.get("phase") or "working"),
+                    "detail": str(parsed.get("detail") or ""),
+                    "next_at": str(parsed.get("next_at") or ""),
+                }
+    except Exception:
+        pass
+    return {"phase": "working", "detail": "", "next_at": ""}
+
+
 @app.get("/api/sellbird/status")
 async def get_sellbird_status():
-    """Check if Sellbird is currently running."""
+    """Check if Sellbird is currently running and whether it's working or sleeping."""
     pid = _check_sellbird_pid()
+    running = pid is not None
     started = _sellbird_started_at.isoformat() if _sellbird_started_at else None
+    phase_info = {"phase": "stopped", "detail": "", "next_at": ""}
     try:
         state = _state()
         await state.init_db()
         paused = await state.get_setting("sending_paused") or ""
+        phase_info = await _read_engine_phase(state, running)
     except Exception:
         paused = ""
-    return {"running": pid is not None, "pid": pid, "started_at": started,
-            "sending_paused": paused}
+    return {
+        "running": running,
+        "pid": pid,
+        "started_at": started,
+        "sending_paused": paused,
+        "phase": phase_info["phase"],
+        "phase_detail": phase_info["detail"],
+        "next_cycle_at": phase_info["next_at"],
+    }
 
 
 @app.post("/api/sellbird/start")
@@ -1534,9 +1562,28 @@ async def _brain_status() -> dict:
     dashboard say "Codex paused: <why>" instead of looking healthy."""
     from sellbird.brain import BRAIN_STATUS_KEY, active_brain_status
     rows = await query_db("SELECT value FROM settings WHERE key = ?", (BRAIN_STATUS_KEY,))
-    # Only the configured provider's health (a stale Codex pause isn't
-    # Claude's).
-    return active_brain_status(rows[0]["value"], _active_provider()) if rows else {}
+    provider = _active_provider()
+    # Only the configured provider's health (a stale Codex pause isn't Claude's).
+    status = active_brain_status(rows[0]["value"], provider) if rows else {}
+    # If Sal was marked paused during a previous app quit/restart, re-check
+    # live loopback health so a stale alert never outlives recovery.
+    if provider == "sal" and status.get("status") == "paused":
+        try:
+            from sellbird.sal_runtime import SalRuntime
+            await SalRuntime().preflight()
+            state = _state()
+            await state.init_db()
+            ok_payload = {
+                "provider": "sal",
+                "status": "ok",
+                "reason": "",
+                "since": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+            await state.set_setting(BRAIN_STATUS_KEY, json.dumps(ok_payload))
+            return ok_payload
+        except Exception:
+            pass
+    return status
 
 
 def _active_provider() -> str:
@@ -2396,13 +2443,17 @@ async def agent_report(limit: int = 12):
     requests_ = await state.get_agent_requests(limit=1)
     last_seen = requests_[0]["created_at"] if requests_ else ""
     running = _check_sellbird_pid() is not None
+    phase_info = await _read_engine_phase(state, running)
+    actively_working = running and phase_info["phase"] == "working"
     recent = bool(last_seen) and str(last_seen) >= (
         datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
     off = await _agent_is_off()
     return {
         "name": _agent_name(),
-        "chip": "off" if off else ("working" if running else ("connected" if recent else "not_connected")),
-        "engine_running": running, "last_seen": last_seen,
+        "chip": "off" if off else ("working" if actively_working else ("connected" if (running or recent) else "not_connected")),
+        "engine_running": running, "engine_phase": phase_info["phase"],
+        "engine_detail": phase_info["detail"], "next_cycle_at": phase_info["next_at"],
+        "last_seen": last_seen,
         "day": day, "log": merged[:limit],
     }
 

@@ -1933,14 +1933,31 @@ async function loadSellbirdStatus() {
     return;
   }
   const running = !!data.running;
+  const phase = data.phase || (running ? 'working' : 'stopped');
+  let statusText = 'Stopped';
+  let statusTitle = 'Sellbird is stopped. Open the engine controls.';
+  if (running) {
+    if (phase === 'sleeping') {
+      let mins = 0;
+      if (data.next_cycle_at) {
+        const diffMs = Date.parse(data.next_cycle_at) - Date.now();
+        if (!Number.isNaN(diffMs) && diffMs > 0) mins = Math.max(1, Math.ceil(diffMs / 60000));
+      }
+      statusText = mins ? ('Idle · next in ' + mins + 'm') : 'Idle';
+      statusTitle = 'Auto heartbeat is on; sleeping between cycles. Open the engine controls.';
+    } else {
+      statusText = data.phase_detail ? ('Working · ' + data.phase_detail) : 'Running';
+      statusTitle = 'Sellbird is actively running a cycle. Open the engine controls.';
+    }
+  }
 
   headerDot.className = 'status-dot ' + (running ? 'running' : 'stopped');
-  headerText.textContent = running ? 'Running' : 'Stopped';
-  document.getElementById('header-status').title = running ? 'Sellbird is running. Open the engine controls.' : 'Sellbird is stopped. Open the engine controls.';
+  headerText.textContent = statusText;
+  document.getElementById('header-status').title = statusTitle;
   document.getElementById('control-dot').className = 'dot ' + (running ? 'running' : 'stopped');
   const label = document.getElementById('control-label');
   label.className = 'label ' + (running ? 'running' : 'stopped');
-  label.textContent = running ? 'Running' : 'Stopped';
+  label.textContent = statusText;
 
   const meta = document.getElementById('control-meta');
   if (running && data.pid) {
