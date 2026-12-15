@@ -73,7 +73,7 @@ async def test_brain_sal_think_and_usage(tmp_path, monkeypatch):
     brain.sal = SalClient(endpoint_path=cfg, transport=httpx.MockTransport(handler))
 
     assert await brain.preflight() == ""
-    assert brain.provider_label == "Sal (Local)"
+    assert brain.provider_label == "Sal"
     assert await brain.is_within_budget(max_daily_calls=100, max_percent=80) is True
 
     parsed = await brain.think_json("Draft an email", agent="writer", task="first_email")
