@@ -348,14 +348,14 @@ async function copyPrompt(text) {
   showToast(ok ? 'Copied a prompt. Paste it to ' + agentName() + '.' : 'Couldn\'t copy. The prompt: ' + text, ok ? 'success' : 'info');
 }
 
-// Handoff directly into Sal's chat composer when running inside Sal; fall back
-// to clipboard copy in standalone browsers. Only used for actions Sal can execute.
+// Handoff directly into an embedding host app's chat composer when present;
+// fall back to clipboard copy in standalone browsers.
 async function askSal(text) {
   try {
-    const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.salPrompt;
+    const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hostPrompt;
     if (h && typeof h.postMessage === 'function') {
       h.postMessage(text);
-      showToast('Ready in Sal\'s chat box.', 'success');
+      showToast('Ready in ' + agentName() + '\'s chat box.', 'success');
       return;
     }
   } catch {}

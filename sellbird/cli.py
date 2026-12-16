@@ -1586,6 +1586,28 @@ def main():
     sub.add_argument("value", nargs="?", default="", help="add: an address or domain; remove: its id")
     sub.set_defaults(func=cmd_suppressions)
 
+    from sellbird.workspace_cli import cmd_workspace
+    ws_parser = subparsers.add_parser("workspace", help="Manage isolated Sellbird workspace homes")
+    ws_sub = ws_parser.add_subparsers(dest="workspace_action", required=True)
+
+    ws_init = ws_sub.add_parser("init", help="Seed defaults and create sellbird.local.yaml if absent")
+    ws_init.add_argument("--company", required=True, help="Company/workspace name")
+    ws_init.add_argument("--sender", default="Founder", help="Default sender name")
+    ws_init.add_argument("--timezone", default="UTC", help="IANA timezone identifier")
+    ws_init.add_argument("--brain", default="sal", help="Default brain.provider")
+    ws_init.add_argument("--mail", default="sal", help="Default channels.email.provider")
+    ws_init.add_argument("--json", action="store_true", help="Emit JSON result")
+    ws_init.set_defaults(func=cmd_workspace)
+
+    ws_creds = ws_sub.add_parser("credentials", help="Print local workspace tokens and instance id as JSON")
+    ws_creds.add_argument("--ensure", action="store_true", help="Create missing token files with 0600 permissions")
+    ws_creds.add_argument("--json", action="store_true", default=True, help="Emit JSON output")
+    ws_creds.set_defaults(func=cmd_workspace)
+
+    ws_demo = ws_sub.add_parser("reset-demo", help="Reset and re-seed the demo SQLite database")
+    ws_demo.add_argument("--json", action="store_true", help="Emit JSON result")
+    ws_demo.set_defaults(func=cmd_workspace)
+
     # Commands that installed extensions add (sellbird.extensions). A name the
     # built-in CLI already uses is refused, so an extension never hides one.
     from sellbird import extensions

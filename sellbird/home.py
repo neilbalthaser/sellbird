@@ -16,6 +16,7 @@ from pathlib import Path
 from sellbird import paths
 
 SEED_GLOBS = ("prompts/*.md", "skills/*.md", "sellbird.yaml", ".env.example")
+_GENERATED_REL_PATHS = frozenset({"skills/product_knowledge.md", "skills/competitive_intel.md"})
 
 
 def bundled_defaults() -> Path | None:
@@ -40,6 +41,8 @@ def seed_home(home: Path, source: Path | None) -> list[str]:
             if not src.is_file():
                 continue
             rel = src.relative_to(source)
+            if rel.as_posix() in _GENERATED_REL_PATHS:
+                continue
             dest = home / rel
             # A dangling symlink counts as present: never write through it.
             if dest.exists() or dest.is_symlink():

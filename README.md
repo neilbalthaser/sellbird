@@ -255,4 +255,8 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed in each release, and [follow @
 
 Sellbird is licensed under the [GNU Affero General Public License v3.0](LICENSE). Harvey releases up to 0.3.x were released under MIT, and that code keeps its MIT notice in [NOTICE](NOTICE).
 
+### Modifications Notice (AGPL-3.0 §5a)
+
+This fork was modified by HelloPartner.ai (Neil Balthaser) on 2026-12-15 to add local loopback OpenAI-compatible inference and mail providers, isolated `sellbird workspace` CLI lifecycle commands, and generic host-pane prompt handoff support. It remains licensed under **AGPL-3.0-only**. Corresponding Source is available at https://github.com/neilbalthaser/sellbird.
+
 TrulyInbox links in this project are affiliate links: the maintainer may earn a commission, at no extra cost to you.
