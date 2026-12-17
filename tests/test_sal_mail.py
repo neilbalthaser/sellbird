@@ -115,7 +115,7 @@ async def test_setup_status_skips_env_requirement_when_sal_managed(monkeypatch, 
     monkeypatch.setattr(dashboard, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(dashboard, "DB_PATH", tmp_path / "sellbird.db")
     monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
-    monkeypatch.setenv("SAL_INFERENCE_CONFIG", str(_write_cfg(tmp_path)))
+    monkeypatch.setenv("SAL_MAIL_CONFIG", str(_write_cfg(tmp_path)))
 
     status = await dashboard.get_setup_status()
     by_id = {c["id"]: c for c in status["checks"]}
@@ -172,7 +172,7 @@ async def test_multi_inbox_sal_connect_lifecycle_and_thread_immutability(monkeyp
     from sellbird.mailboxes import MAIN, MailboxStore, connect_sal_mailbox, load_inboxes
 
     monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
-    monkeypatch.setenv("SAL_INFERENCE_CONFIG", str(_write_cfg(tmp_path)))
+    monkeypatch.setenv("SAL_MAIL_CONFIG", str(_write_cfg(tmp_path)))
     cfg = SellbirdConfig(
         persona={"name": "Neil", "company": "HelloPartner.ai", "role": "Founder", "email": "", "linkedin": "", "tone": "direct"},
         product={"name": "Sal", "description": "Local AI", "pricing": "$0", "key_benefits": ["Local"], "objection_responses": {}},
@@ -252,7 +252,7 @@ async def test_get_settings_and_real_sal_mail_status(monkeypatch, tmp_path):
     monkeypatch.setattr(dashboard, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(dashboard, "DB_PATH", tmp_path / "sellbird.db")
     monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
-    monkeypatch.setenv("SAL_INFERENCE_CONFIG", str(_write_cfg(tmp_path)))
+    monkeypatch.setenv("SAL_MAIL_CONFIG", str(_write_cfg(tmp_path)))
 
     async def fake_list(**kwargs):
         return [
@@ -428,7 +428,7 @@ async def test_single_sal_inbox_routes_through_inboxes_in_sender_and_handler(tmp
     )
 
     monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
-    monkeypatch.setenv("SAL_INFERENCE_CONFIG", str(_write_cfg(tmp_path)))
+    monkeypatch.setenv("SAL_MAIL_CONFIG", str(_write_cfg(tmp_path)))
 
     async def fake_fetch(**kwargs):
         return True, [{"id": "acc-1", "email": "neil@trysal.app", "is_managed_by_sal": False, "can_send": True}]
@@ -561,6 +561,41 @@ async def test_save_limits_updates_yaml_and_blocks_agent(tmp_path, monkeypatch):
     assert cfg.channels.email.send_to_risky is True
     assert cfg.writer.sequence_length == 2
     assert in_quiet_hours(cfg) is False
+
+
+@pytest.mark.asyncio
+async def test_sal_mail_uses_dedicated_mail_config_and_ignores_proxy_env(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from sellbird.integrations.sal_mail import fetch_sal_accounts, load_mail_endpoint
+
+    inf_cfg = tmp_path / "inference.json"
+    inf_cfg.write_text(json.dumps({"host": "127.0.0.1", "port": 11435, "token": "inf-secret"}), encoding="utf-8")
+    mail_cfg = tmp_path / "mail.json"
+    mail_cfg.write_text(json.dumps({"host": "127.0.0.1", "port": 11435, "token": "mail-secret"}), encoding="utf-8")
+
+    monkeypatch.setenv("SAL_INFERENCE_CONFIG", str(inf_cfg))
+    monkeypatch.setenv("SAL_MAIL_CONFIG", str(mail_cfg))
+    monkeypatch.setenv("HTTP_PROXY", "http://198.51.100.1:8080")
+    monkeypatch.setenv("ALL_PROXY", "http://198.51.100.1:8080")
+
+    ep = load_mail_endpoint()
+    assert ep.token == "mail-secret"
+
+    seen_auth = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen_auth.append(req.headers.get("authorization"))
+        return httpx.Response(200, json={"accounts": []})
+
+    reachable, accounts = await fetch_sal_accounts(transport=httpx.MockTransport(handler))
+    assert reachable is True
+    assert accounts == []
+    assert seen_auth == ["Bearer mail-secret"]
+
+    provider = SalMailProvider(SimpleNamespace(), {}, account_id="acc-1")
+    async with provider._http("http://127.0.0.1:11435") as client:
+        assert client._trust_env is False
+
 
 
 

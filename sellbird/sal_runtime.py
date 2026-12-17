@@ -159,7 +159,7 @@ class SalClient:
 
     def _http(self, base_url: str, timeout: float) -> httpx.AsyncClient:
         extra = {"transport": self._transport} if self._transport is not None else {}
-        return httpx.AsyncClient(base_url=base_url, timeout=timeout, **extra)
+        return httpx.AsyncClient(base_url=base_url, timeout=timeout, trust_env=False, **extra)
 
     async def preflight(self) -> dict:
         """Verify Sal's local inference server is reachable and ready."""

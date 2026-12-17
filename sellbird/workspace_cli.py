@@ -102,21 +102,27 @@ def _default_local_config(
     }
 
 
-def _write_text_atomic(path: Path, text: str) -> None:
+def _publish_file_exclusive(path: Path, text: str) -> bool:
+    """Atomically publish ``path`` only if absent, refusing symlinks with no TOCTOU."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        return False
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
+        try:
+            os.link(tmp_name, path)
+            return True
+        except FileExistsError:
+            return False
+    finally:
         try:
             os.unlink(tmp_name)
         except OSError:
             pass
-        raise
 
 
 def init_workspace(
@@ -139,18 +145,15 @@ def init_workspace(
     safe_mail = mail_provider.strip() or "sal"
 
     local_cfg = home_dir / "sellbird.local.yaml"
-    wrote_config = False
-    if not local_cfg.exists() and not local_cfg.is_symlink():
-        payload = _default_local_config(
-            company=safe_company,
-            sender=safe_sender,
-            timezone_name=safe_tz,
-            brain_provider=safe_brain,
-            mail_provider=safe_mail,
-        )
-        rendered = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
-        _write_text_atomic(local_cfg, rendered)
-        wrote_config = True
+    payload = _default_local_config(
+        company=safe_company,
+        sender=safe_sender,
+        timezone_name=safe_tz,
+        brain_provider=safe_brain,
+        mail_provider=safe_mail,
+    )
+    rendered = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
+    wrote_config = _publish_file_exclusive(local_cfg, rendered)
 
     return {
         "ok": True,
@@ -172,6 +175,7 @@ def read_workspace_credentials(home_dir: Path, *, ensure: bool = True) -> dict[s
     dashboard_path = data_dir / "dashboard-token"
 
     if ensure:
+        home.ensure_private_data_dir(home_dir)
         agent_token = dashboard_auth.load_or_create_token(agent_path)
         dashboard_token = dashboard_auth.load_or_create_token(dashboard_path)
     else:

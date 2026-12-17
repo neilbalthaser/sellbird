@@ -384,11 +384,16 @@ async def test_setup_status_venv_check_is_done_outside_a_checkout(tmp_path, monk
 def test_the_package_ships_every_prompt_and_skill():
     import tomllib
 
-    data_files = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
-        "tool"]["setuptools"]["data-files"]
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    data_files = pyproject["tool"]["setuptools"]["data-files"]
     assert set(data_files["share/sellbird"]) == {"sellbird.yaml", ".env.example"}
+    assert set(data_files["share/sellbird/legal"]) == {"LICENSE", "NOTICE"}
+    assert set(pyproject["project"]["license-files"]) == {"LICENSE", "NOTICE"}
     assert data_files["share/sellbird/prompts"] == ["prompts/*.md"]
-    assert data_files["share/sellbird/skills"] == ["skills/*.md"]
+    shipped_skills = set(data_files["share/sellbird/skills"])
+    assert "skills/product_knowledge.md" not in shipped_skills
+    assert "skills/competitive_intel.md" not in shipped_skills
+    assert "skills/sales_methodology.md" in shipped_skills
     assert set(home_mod.SEED_GLOBS) == {"prompts/*.md", "skills/*.md", "sellbird.yaml",
                                         ".env.example"}
     assert list((ROOT / "prompts").glob("*.md")) and list((ROOT / "skills").glob("*.md"))

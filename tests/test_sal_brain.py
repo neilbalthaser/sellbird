@@ -123,3 +123,15 @@ async def test_sal_preflight_clears_stale_paused_status_after_restart(tmp_path, 
     assert updated["provider"] == "sal"
     assert updated["status"] == "ok"
 
+
+@pytest.mark.asyncio
+async def test_sal_client_disables_proxy_env_trust(monkeypatch):
+    from sellbird.sal_runtime import SalClient
+
+    monkeypatch.setenv("HTTP_PROXY", "http://198.51.100.1:8080")
+    monkeypatch.setenv("ALL_PROXY", "http://198.51.100.1:8080")
+    client_wrapper = SalClient()
+    async with client_wrapper._http("http://127.0.0.1:11435", 5.0) as client:
+        assert client._trust_env is False
+
+

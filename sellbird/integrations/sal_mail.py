@@ -1,8 +1,8 @@
 """Sal loopback mail provider (`channels.email.provider: sal`).
 
-Delegates sending and reply reading to Sal's authenticated loopback server
-(`~/.sal/inference.json` → `/v1/mail/*`) so OAuth tokens and Keychain mail
-credentials never leave Sal's process.
+Delegates sending and reply reading to Sal's authenticated loopback mail bridge
+(`~/.sal/mail.json` → `/v1/mail/*`) so OAuth tokens and Keychain mail credentials
+never leave Sal's process and stay isolated from the inference bearer token.
 """
 
 from __future__ import annotations
@@ -22,7 +22,19 @@ from sellbird.integrations.mail_provider import (
     identity_from_config,
     looks_like_bounce,
 )
-from sellbird.sal_runtime import SalRuntimeError, load_endpoint
+from sellbird.sal_runtime import SalEndpoint, SalRuntimeError, load_endpoint
+
+DEFAULT_MAIL_CONFIG_PATH = Path.home() / ".sal" / "mail.json"
+
+
+def mail_config_path() -> Path:
+    override = os.environ.get("SAL_MAIL_CONFIG", "").strip()
+    return Path(override).expanduser() if override else DEFAULT_MAIL_CONFIG_PATH
+
+
+def load_mail_endpoint(path: Path | None = None) -> SalEndpoint:
+    """Read Sal's dedicated mail-bridge loopback endpoint & bearer token."""
+    return load_endpoint(path or mail_config_path())
 
 
 class SalMailReadError(Exception):
@@ -45,12 +57,12 @@ async def fetch_sal_accounts(
     Sal instance that genuinely has zero configured accounts (`reachable=True, []`).
     """
     try:
-        ep = load_endpoint(endpoint_path)
+        ep = load_mail_endpoint(endpoint_path)
     except SalRuntimeError:
         return False, []
     extra = {"transport": transport} if transport is not None else {}
     try:
-        async with httpx.AsyncClient(base_url=ep.base_url, timeout=3.0, **extra) as client:
+        async with httpx.AsyncClient(base_url=ep.base_url, timeout=3.0, trust_env=False, **extra) as client:
             resp = await client.get(
                 "/v1/mail/accounts",
                 headers={"Authorization": f"Bearer {ep.token}"},
@@ -106,7 +118,7 @@ class SalMailProvider(MailProvider):
 
     def _http(self, base_url: str, timeout: float = 30.0) -> httpx.AsyncClient:
         extra = {"transport": self._transport} if self._transport is not None else {}
-        return httpx.AsyncClient(base_url=base_url, timeout=timeout, **extra)
+        return httpx.AsyncClient(base_url=base_url, timeout=timeout, trust_env=False, **extra)
 
     def is_configured(self) -> bool:
         if is_sal_dry_run():
@@ -117,7 +129,7 @@ class SalMailProvider(MailProvider):
         if not self.account_id:
             return False
         try:
-            load_endpoint(self._endpoint_path)
+            load_mail_endpoint(self._endpoint_path)
             return True
         except SalRuntimeError:
             return False
@@ -128,7 +140,7 @@ class SalMailProvider(MailProvider):
         if not self.account_id:
             return False, "No Sal mail account linked. Connect an unmanaged Sal account under Set up → Inboxes."
         try:
-            ep = load_endpoint(self._endpoint_path)
+            ep = load_mail_endpoint(self._endpoint_path)
         except SalRuntimeError as exc:
             return False, str(exc)
         try:
@@ -159,7 +171,7 @@ class SalMailProvider(MailProvider):
         if not self.account_id:
             return SendResult(ok=False, error="No Sal mail account linked to this inbox.")
         try:
-            ep = load_endpoint(self._endpoint_path)
+            ep = load_mail_endpoint(self._endpoint_path)
         except SalRuntimeError as exc:
             return SendResult(ok=False, error=str(exc))
 
@@ -216,7 +228,7 @@ class SalMailProvider(MailProvider):
         if not self.account_id:
             raise SalMailReadError("No Sal mail account linked to this inbox.")
         try:
-            ep = load_endpoint(self._endpoint_path)
+            ep = load_mail_endpoint(self._endpoint_path)
         except SalRuntimeError as exc:
             raise SalMailReadError(f"Sal mail bridge unavailable: {exc}") from exc
 

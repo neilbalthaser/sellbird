@@ -1,3 +1,5 @@
+> **Modified Fork Notice (AGPL-3.0 §5a):** This repository (`neilbalthaser/sellbird`) is a modified version of Sellbird maintained by HelloPartner.ai (modified 2026-12-15) adding local loopback OpenAI-compatible inference and mail providers, `sellbird workspace` CLI lifecycle commands, and generic `hostPrompt` host-pane handoff. It remains licensed under **AGPL-3.0-only** ([LICENSE](LICENSE), [NOTICE](NOTICE)). Corresponding Source: https://github.com/neilbalthaser/sellbird (upstream: https://github.com/ethanplusai/sellbird).
+
 <p align="center">
   <a href="https://sellbird.ai">
     <picture>

@@ -1,16 +1,19 @@
-"""Tests for the ``sellbird workspace`` CLI firewall contract and hostPrompt handoff."""
+"""Tests for the ``sellbird workspace`` CLI firewall contract, file safety, and hostPrompt."""
 
 from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 from sellbird import dashboard_instance, home
+from sellbird.demo_seed import seed_home_demo
 from sellbird.home import seed_home as REAL_SEED_HOME
 from sellbird.workspace_cli import init_workspace, read_workspace_credentials
 
@@ -32,8 +35,8 @@ def test_init_workspace_seeds_defaults_and_skips_generated_skills(tmp_path, monk
     ws_home = tmp_path / "ws"
     res = init_workspace(
         ws_home,
-        company="Acme Legal\nInc",
-        sender="Jane Doe",
+        company="Acme: Legal *2026\nInc",
+        sender="-Jane Doe",
         timezone_name="America/Los_Angeles",
         brain_provider="sal",
         mail_provider="sal",
@@ -41,17 +44,20 @@ def test_init_workspace_seeds_defaults_and_skips_generated_skills(tmp_path, monk
 
     assert res["ok"] is True
     assert res["created_local_config"] is True
+    assert "sellbird.yaml" in res["created_defaults"]
     assert (ws_home / "sellbird.yaml").is_file()
     assert (ws_home / "prompts" / "writer.md").is_file()
     assert (ws_home / "skills" / "sales_methodology.md").is_file()
     assert not (ws_home / "skills" / "product_knowledge.md").exists()
     assert not (ws_home / "skills" / "competitive_intel.md").exists()
+    if os.name != "nt":
+        assert stat.S_IMODE((ws_home / "data").stat().st_mode) == 0o700
 
     cfg = yaml.safe_load((ws_home / "sellbird.local.yaml").read_text(encoding="utf-8"))
     assert cfg["brain"]["provider"] == "sal"
     assert cfg["channels"]["email"]["provider"] == "sal"
-    assert cfg["persona"]["company"] == "Acme Legal Inc"
-    assert cfg["persona"]["name"] == "Jane Doe"
+    assert cfg["persona"]["company"] == "Acme: Legal *2026 Inc"
+    assert cfg["persona"]["name"] == "-Jane Doe"
     assert cfg["usage"]["quiet_hours"]["timezone"] == "America/Los_Angeles"
 
     # Re-running init never overwrites existing sellbird.local.yaml
@@ -63,11 +69,20 @@ def test_init_workspace_seeds_defaults_and_skips_generated_skills(tmp_path, monk
 
 def test_read_workspace_credentials_creates_tokens_and_reads_instance(tmp_path):
     ws_home = tmp_path / "ws"
+    creds0 = read_workspace_credentials(ws_home, ensure=False)
+    assert creds0["agent_token"] is None
+    assert creds0["dashboard_token"] is None
+    assert not ws_home.exists()
+
     creds1 = read_workspace_credentials(ws_home, ensure=True)
     assert creds1["agent_token"]
     assert creds1["dashboard_token"]
     assert creds1["agent_token"] != creds1["dashboard_token"]
     assert creds1["instance"] is None
+    if os.name != "nt":
+        assert stat.S_IMODE((ws_home / "data").stat().st_mode) == 0o700
+        assert stat.S_IMODE((ws_home / "data" / "agent-token").stat().st_mode) == 0o600
+        assert stat.S_IMODE((ws_home / "data" / "dashboard-token").stat().st_mode) == 0o600
 
     # Second read returns identical persisted tokens
     creds2 = read_workspace_credentials(ws_home, ensure=False)
@@ -82,40 +97,138 @@ def test_read_workspace_credentials_creates_tokens_and_reads_instance(tmp_path):
     assert creds3["port"] == 5555
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks and chmod semantics")
+def test_symlink_guards_in_home_workspace_and_demo_seed(tmp_path, monkeypatch):
+    # 1. home.seed_home refuses symlinked skills/ directory
+    source = tmp_path / "defaults"
+    (source / "skills").mkdir(parents=True)
+    (source / "skills" / "sales_methodology.md").write_text("stock", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    ws1 = tmp_path / "ws1"
+    ws1.mkdir()
+    (ws1 / "skills").symlink_to(outside)
+    created = REAL_SEED_HOME(ws1, source)
+    assert "skills/sales_methodology.md" not in created
+    assert not (outside / "sales_methodology.md").exists()
+
+    # 2. init_workspace refuses symlinked sellbird.local.yaml without following it
+    ws2 = tmp_path / "ws2"
+    ws2.mkdir()
+    outside_cfg = outside / "target.yaml"
+    (ws2 / "sellbird.local.yaml").symlink_to(outside_cfg)
+    monkeypatch.setattr(home, "seed_home", REAL_SEED_HOME)
+    monkeypatch.setattr(home, "bundled_defaults", lambda: source)
+    res = init_workspace(ws2, company="NoFollow")
+    assert res["created_local_config"] is False
+    assert not outside_cfg.exists()
+
+    # 3. demo_seed refuses dangling symlink at data/sellbird.db
+    ws3 = tmp_path / "ws3"
+    (ws3 / "data").mkdir(parents=True)
+    outside_db = outside / "pwned.db"
+    (ws3 / "data" / "sellbird.db").symlink_to(outside_db)
+    with pytest.raises(OSError, match="symlink"):
+        seed_home_demo(ws3, quiet=True)
+    assert not outside_db.exists()
+
+
 def test_workspace_cli_end_to_end_subprocess(tmp_path):
     ws_home = tmp_path / "cli_ws"
     env = os.environ.copy()
     env["SELLBIRD_HOME"] = str(ws_home)
+    env["HARVEY_TEST_LEGACY"] = "1"  # verify carry-over logs stay off stdout
 
-    def run_cli(*args: str) -> dict:
-        proc = subprocess.run(
+    def run_cli(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+        return subprocess.run(
             [sys.executable, "-m", "sellbird", "workspace", *args],
             env=env,
             capture_output=True,
             text=True,
-            check=True,
+            check=check,
         )
-        return json.loads(proc.stdout)
 
-    init_out = run_cli(
+    # Read-only credentials before init must NOT create the workspace directory or files
+    pre_creds = json.loads(run_cli("credentials", "--json").stdout)
+    assert pre_creds["agent_token"] is None
+    assert pre_creds["dashboard_token"] is None
+    assert not ws_home.exists()
+
+    # Leading-hyphen values + YAML special chars work with --opt=value syntax,
+    # and created_defaults is accurately populated (not swallowed by cli.main pre-seeding)
+    init_out = json.loads(run_cli(
         "init",
-        "--company", "TestCo",
-        "--sender", "Neil",
-        "--timezone", "America/Los_Angeles",
-        "--brain", "sal",
-        "--mail", "sal",
+        "--company=-Test: Co *1",
+        "--sender=--Neil",
+        "--timezone=America/Los_Angeles",
+        "--brain=sal",
+        "--mail=sal",
         "--json",
-    )
+    ).stdout)
     assert init_out["ok"] is True
     assert init_out["created_local_config"] is True
+    assert "sellbird.yaml" in init_out["created_defaults"]
 
-    creds_out = run_cli("credentials", "--ensure", "--json")
+    cfg = yaml.safe_load((ws_home / "sellbird.local.yaml").read_text(encoding="utf-8"))
+    assert cfg["persona"]["company"] == "-Test: Co *1"
+    assert cfg["persona"]["name"] == "--Neil"
+
+    creds_out = json.loads(run_cli("credentials", "--ensure", "--json").stdout)
     assert len(creds_out["agent_token"]) >= 43
     assert len(creds_out["dashboard_token"]) >= 43
 
-    demo_out = run_cli("reset-demo", "--json")
+    # Invalid provider choices fail fast with non-zero exit & stderr
+    bad_brain = run_cli("init", "--company=X", "--brain=invalid_provider", check=False)
+    assert bad_brain.returncode != 0
+    assert bad_brain.stderr.strip()
+
+    bad_mail = run_cli("init", "--company=X", "--mail=invalid_mail", check=False)
+    assert bad_mail.returncode != 0
+    assert bad_mail.stderr.strip()
+
+    # Self-contained demo seeding populates config, product_knowledge.md, and DB in an isolated home
+    demo_home = tmp_path / "demo_ws"
+    demo_env = env.copy()
+    demo_env["SELLBIRD_HOME"] = str(demo_home)
+    demo_proc = subprocess.run(
+        [sys.executable, "-m", "sellbird", "workspace", "reset-demo", "--json"],
+        env=demo_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    demo_out = json.loads(demo_proc.stdout)
     assert demo_out["ok"] is True
     assert Path(demo_out["db_path"]).is_file()
+    assert (demo_home / "sellbird.yaml").is_file()
+    assert (demo_home / "sellbird.local.yaml").is_file()
+    assert (demo_home / "skills" / "product_knowledge.md").is_file()
+    demo_cfg = yaml.safe_load((demo_home / "sellbird.local.yaml").read_text(encoding="utf-8"))
+    assert demo_cfg["brain"]["provider"] == "sal"
+    assert demo_cfg["channels"]["email"]["provider"] == "sal"
+    assert demo_cfg["persona"]["company"] == "LegalTechSkills"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX chmod 0500 read-only test")
+def test_workspace_cli_errors_go_to_stderr(tmp_path):
+    ro_parent = tmp_path / "readonly"
+    ro_parent.mkdir()
+    os.chmod(ro_parent, 0o500)
+    try:
+        env = os.environ.copy()
+        env["SELLBIRD_HOME"] = str(ro_parent / "cant_create")
+        proc = subprocess.run(
+            [sys.executable, "-m", "sellbird", "workspace", "init", "--company=X", "--json"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0
+        assert proc.stdout.strip() == ""
+        assert proc.stderr.strip() != ""
+    finally:
+        os.chmod(ro_parent, 0o700)
 
 
 def test_web_app_uses_generic_host_prompt_handler():

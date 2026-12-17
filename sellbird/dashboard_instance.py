@@ -29,7 +29,11 @@ class DashboardInfo:
 def write(data_dir: Path, *, host: str, port: int, instance: str) -> None:
     """Publish the dashboard's address atomically (owner-only where it means anything)."""
     data_dir = Path(data_dir)
-    data_dir.mkdir(parents=True, exist_ok=True)
+    if data_dir.is_symlink():
+        raise OSError(f"Refusing symlinked data directory: {data_dir}")
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name != "nt":
+        os.chmod(data_dir, 0o700)
     payload = json.dumps({"host": host, "port": int(port), "instance": instance,
                           "pid": os.getpid()})
     fd, tmp = tempfile.mkstemp(prefix=".dashboard-", suffix=".json", dir=data_dir)

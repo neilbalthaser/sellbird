@@ -8,11 +8,165 @@ booked meetings, and Sal (Local) $0.00 usage telemetry.
 from __future__ import annotations
 
 import asyncio
+import os
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import yaml
+
+from sellbird import home
 from sellbird.models import Campaign, Company, Conversation, EmailStep, Message, Prospect
 from sellbird.state import StateManager
+
+DEMO_LOCAL_CONFIG: dict = {
+    "brain": {
+        "provider": "sal",
+        "model": "",
+    },
+    "persona": {
+        "name": "Matt",
+        "company": "LegalTechSkills",
+        "role": "Founder",
+        "email": "matt@legaltechskills.example",
+        "linkedin": "linkedin.com/in/matt-legaltechskills",
+        "tone": "direct, peer-to-peer, practical, zero hype",
+    },
+    "product": {
+        "name": "LegalTechSkills Local AI Suite",
+        "description": (
+            "Local-first AI automation and outreach workflows built for mid-sized personal injury "
+            "and litigation law firms using Filevine — running directly on the firm's own Macs with "
+            "zero per-seat SaaS subscriptions and zero client data leaving the building."
+        ),
+        "pricing": "Flat firm deployment — replaces $600-$1,800/mo in per-seat prospecting and AI SaaS tools",
+        "key_benefits": [
+            "Runs 100% locally on your Macs via Sal — client and prospect data never hits third-party clouds",
+            "Replaces per-seat Apollo, Outreach, and cloud AI subscriptions with one local workflow",
+            "Built specifically for Filevine and modern litigation ops teams with human-in-the-loop approval",
+        ],
+        "objection_responses": {
+            "we already use apollo": (
+                "Most firms we talk to do — they're paying per seat for contacts plus another subscription "
+                "for AI drafting. Running locally cuts the recurring bill while keeping every draft under partner approval."
+            ),
+            "security and confidentiality": (
+                "That's the exact reason it runs locally on Apple Silicon through Sal. Nothing leaves the firm's hardware."
+            ),
+            "not right now": (
+                "Totally fair — happy to send a 2-minute walkthrough whenever you next review your software stack."
+            ),
+        },
+        "offer": {
+            "primary": "Local AI workflow deployment for your legal ops and intake team",
+            "entry": "Free 15-minute stack audit showing which per-seat AI and outreach tools your firm can replace locally",
+            "goal": "book_call",
+            "booking_method": "suggest_times",
+            "booking_url": "",
+            "meeting_duration": "15 minutes",
+            "meeting_owner": "Matt",
+        },
+    },
+    "icp": {
+        "industries": [
+            "Personal Injury Law Firm",
+            "Litigation Law Firm",
+            "Multi-Practice Law Firm",
+        ],
+        "company_size": "15-150 employees",
+        "titles": [
+            "Managing Partner",
+            "Director of Legal Operations",
+            "Chief Operating Officer",
+            "Firm Administrator",
+        ],
+        "geography": ["United States"],
+        "hiring_signals": [
+            "Filevine Administrator",
+            "Legal Operations Manager",
+            "Intake Director",
+        ],
+    },
+    "channels": {
+        "email": {
+            "enabled": True,
+            "provider": "sal",
+            "max_daily_sends": 40,
+            "require_approval": True,
+            "send_to_risky": False,
+            "max_bounce_rate": 0.05,
+            "warmup": {
+                "start_date": "",
+                "min_days": 14,
+                "start_sends": 5,
+                "daily_increase": 3,
+                "dkim_selector": "",
+            },
+            "signature": {
+                "logo": "",
+                "width": 120,
+                "alt": "",
+                "link": "",
+                "direction": "auto",
+            },
+        },
+        "linkedin": {
+            "enabled": False,
+            "max_daily_connections": 20,
+            "max_daily_messages": 10,
+        },
+    },
+    "usage": {
+        "max_daily_claude_percent": 80,
+        "heartbeat_interval_minutes": 15,
+        "quiet_hours": {
+            "start": "22:00",
+            "end": "07:00",
+            "timezone": "America/Los_Angeles",
+        },
+    },
+    "compliance": {
+        "postal_address": "LegalTechSkills · 100 Legal Ops Way, Suite 400, Portland, OR 97204",
+        "opt_out_line": "Not relevant? Just reply and I won't follow up.",
+        "do_not_contact": [],
+        "precleared": {
+            "enabled": False,
+            "sender_country": "US",
+            "address_source": "published",
+            "prospect_country": "US",
+        },
+    },
+}
+
+DEMO_PRODUCT_KNOWLEDGE_MD = """# LegalTechSkills — Product Knowledge
+
+- **What we do:** LegalTechSkills helps mid-sized law firms (especially Filevine-powered personal injury and litigation firms) replace expensive per-seat outreach, intake, and AI SaaS subscriptions with local-first AI workflows powered by Sal.
+- **Core advantage:** Runs 100% locally on the firm's Apple Silicon Macs. No per-seat cloud AI fees, no Apollo seat sprawl, and strict client confidentiality because model inference stays on-device.
+- **Typical buyers:** Managing Partners, COOs, Firm Administrators, and Directors of Legal Operations at 15–150 person law firms.
+- **Strong buying signals:** Active Filevine usage, hiring a Legal Operations Manager / Intake Director, multi-office expansion, or spending heavily on outbound referral/business development tools.
+- **First-email offer:** A free 15-minute stack audit identifying which recurring per-seat outreach and AI tools the firm can replace locally.
+"""
+
+
+def _write_no_symlink_atomic(path: Path, text: str) -> None:
+    if path.parent.is_symlink():
+        raise OSError(f"Refusing symlinked directory: {path.parent}")
+    if path.is_symlink():
+        raise OSError(f"Refusing symlinked target: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def _iso(delta_hours: float = 0.0) -> str:
@@ -22,6 +176,8 @@ def _iso(delta_hours: float = 0.0) -> str:
 
 async def seed(db_path: Path, *, quiet: bool = False):
     for p in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+        if p.is_symlink():
+            raise OSError(f"Refusing symlinked database path: {p}")
         if p.exists():
             p.unlink()
 
@@ -431,9 +587,20 @@ async def seed(db_path: Path, *, quiet: bool = False):
 
 
 def seed_home_demo(home_dir: Path, *, quiet: bool = False) -> Path:
-    """Reset and re-seed the demo database inside ``home_dir``."""
-    data_dir = Path(home_dir) / "data"
-    data_dir.mkdir(parents=True, exist_ok=True)
+    """Seed stock defaults, LegalTechSkills demo config/knowledge, and DB inside ``home_dir``."""
+    home_dir = Path(home_dir)
+    home.seed_home(home_dir, home.bundled_defaults())
+    data_dir = home.ensure_private_data_dir(home_dir)
+
+    _write_no_symlink_atomic(
+        home_dir / "sellbird.local.yaml",
+        yaml.safe_dump(DEMO_LOCAL_CONFIG, sort_keys=False, allow_unicode=True),
+    )
+    _write_no_symlink_atomic(
+        home_dir / "skills" / "product_knowledge.md",
+        DEMO_PRODUCT_KNOWLEDGE_MD,
+    )
+
     db_path = data_dir / "sellbird.db"
     asyncio.run(seed(db_path, quiet=quiet))
     return db_path

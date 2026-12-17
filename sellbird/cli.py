@@ -1586,6 +1586,8 @@ def main():
     sub.add_argument("value", nargs="?", default="", help="add: an address or domain; remove: its id")
     sub.set_defaults(func=cmd_suppressions)
 
+    from sellbird.config import BRAIN_PROVIDERS
+    from sellbird.integrations.mail_provider import NATIVE_PROVIDERS
     from sellbird.workspace_cli import cmd_workspace
     ws_parser = subparsers.add_parser("workspace", help="Manage isolated Sellbird workspace homes")
     ws_sub = ws_parser.add_subparsers(dest="workspace_action", required=True)
@@ -1594,8 +1596,13 @@ def main():
     ws_init.add_argument("--company", required=True, help="Company/workspace name")
     ws_init.add_argument("--sender", default="Founder", help="Default sender name")
     ws_init.add_argument("--timezone", default="UTC", help="IANA timezone identifier")
-    ws_init.add_argument("--brain", default="sal", help="Default brain.provider")
-    ws_init.add_argument("--mail", default="sal", help="Default channels.email.provider")
+    ws_init.add_argument("--brain", default="sal", choices=BRAIN_PROVIDERS, help="Default brain.provider")
+    ws_init.add_argument(
+        "--mail",
+        default="sal",
+        choices=(*NATIVE_PROVIDERS, "instantly"),
+        help="Default channels.email.provider",
+    )
     ws_init.add_argument("--json", action="store_true", help="Emit JSON result")
     ws_init.set_defaults(func=cmd_workspace)
 
@@ -1622,16 +1629,18 @@ def main():
     _carry_over_from_harvey()
     args._project_root = project_root
 
-    # Fill the home folder before any command. Silent: a command's stdout may
-    # be a protocol or a file. A failure is one stderr line, and the command
-    # still runs where it can.
-    from sellbird import home
-    from sellbird.paths import PROJECT_ROOT as home_root
-    try:
-        home.seed_home(home_root, home.bundled_defaults())
-    except Exception as e:
-        reason = (e.strerror if isinstance(e, OSError) else None) or type(e).__name__
-        print(f"  Could not prepare the home folder {home_root}: {reason}", file=sys.stderr)
+    # Fill the home folder before any command except `workspace`, which manages
+    # seeding explicitly (and keeps read-only `workspace credentials` side-effect-free).
+    # Silent: a command's stdout may be a protocol or a file. A failure is one
+    # stderr line, and the command still runs where it can.
+    if args.command != "workspace":
+        from sellbird import home
+        from sellbird.paths import PROJECT_ROOT as home_root
+        try:
+            home.seed_home(home_root, home.bundled_defaults())
+        except Exception as e:
+            reason = (e.strerror if isinstance(e, OSError) else None) or type(e).__name__
+            print(f"  Could not prepare the home folder {home_root}: {reason}", file=sys.stderr)
 
     if args.command is None:
         parser.print_help()
@@ -1654,9 +1663,9 @@ def main():
         from sellbird.config import ConfigError
 
         if isinstance(e, ConfigError):
-            print(f"\n  Configuration problem:\n  {e}\n")
+            print(f"\n  Configuration problem:\n  {e}\n", file=sys.stderr)
         else:
-            print(f"\n  Error running 'sellbird {args.command}': {e}\n")
+            print(f"\n  Error running 'sellbird {args.command}': {e}\n", file=sys.stderr)
         sys.exit(1)
 
 
