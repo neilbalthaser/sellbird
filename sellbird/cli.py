@@ -1615,6 +1615,10 @@ def main():
     ws_demo.add_argument("--json", action="store_true", help="Emit JSON result")
     ws_demo.set_defaults(func=cmd_workspace)
 
+    ws_ver = ws_sub.add_parser("version", help="Print engine version, contract version, commit, and Playwright revision as JSON")
+    ws_ver.add_argument("--json", action="store_true", default=True, help="Emit JSON output")
+    ws_ver.set_defaults(func=cmd_workspace)
+
     # Commands that installed extensions add (sellbird.extensions). A name the
     # built-in CLI already uses is refused, so an extension never hides one.
     from sellbird import extensions

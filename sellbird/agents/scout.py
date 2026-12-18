@@ -46,7 +46,7 @@ from sellbird.integrations.email_finder import (
     DEFAULT_PATTERN, SMALL_BUSINESS_PATTERN, find_email, site_email_evidence,
     verify_published_address,
 )
-from sellbird.integrations.linkedin import LinkedInAutomation
+from sellbird.integrations.linkedin import LinkedInAutomation, LinkedInBrowserUnavailable
 from sellbird.models.company import Company
 from sellbird.models.prospect import COMPANY_INBOX_SOURCE, Prospect
 from sellbird.public_http import public_http_client
@@ -847,6 +847,9 @@ class Scout:
 
             return count
 
+        except LinkedInBrowserUnavailable as e:
+            logger.warning("Scout: Skipping LinkedIn prospecting — %s", e)
+            return 0
         finally:
             try:
                 await linkedin.stop()

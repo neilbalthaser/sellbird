@@ -7,8 +7,10 @@ or template directories directly.
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import os
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,58 @@ import yaml
 
 from sellbird import dashboard_auth, dashboard_instance, home
 from sellbird.demo_seed import seed_home_demo
+from sellbird.integrations.linkedin import expected_chromium_headless_shell_revision
+
+CONTRACT_VERSION = 1
+
+
+def _read_engine_version() -> str:
+    try:
+        return importlib.metadata.version("sellbird")
+    except importlib.metadata.PackageNotFoundError:
+        return "0.0.0+unknown"
+
+
+def _read_build_commit() -> str:
+    try:
+        from sellbird import _build_info  # type: ignore[attr-defined]
+        commit = str(getattr(_build_info, "COMMIT", "") or "").strip()
+        if commit:
+            return commit
+    except ImportError:
+        pass
+    repo_root = Path(__file__).resolve().parent.parent
+    if (repo_root / ".git").exists():
+        try:
+            out = subprocess.check_output(
+                ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3,
+            ).strip()
+            if out:
+                return out
+        except Exception:
+            pass
+    return "unknown"
+
+
+def _read_playwright_version() -> str:
+    try:
+        return importlib.metadata.version("playwright")
+    except importlib.metadata.PackageNotFoundError:
+        return ""
+
+
+def read_runtime_version() -> dict[str, Any]:
+    """Return engine metadata and protocol/browser compatibility versions."""
+    return {
+        "engine_version": _read_engine_version(),
+        "contract_version": CONTRACT_VERSION,
+        "commit": _read_build_commit(),
+        "playwright_version": _read_playwright_version(),
+        "chromium_headless_shell_revision": expected_chromium_headless_shell_revision(),
+    }
 
 
 def _default_local_config(
@@ -214,6 +268,10 @@ def cmd_workspace(args) -> None:
     if action == "credentials":
         result = read_workspace_credentials(PROJECT_ROOT, ensure=args.ensure)
         print(json.dumps(result))
+        return
+
+    if action == "version":
+        print(json.dumps(read_runtime_version()))
         return
 
     if action == "reset-demo":

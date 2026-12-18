@@ -273,3 +273,85 @@ def test_brand_rendering_defaults_and_custom_app_name(monkeypatch):
     escaped_html = brand.render_branded_html(raw_html)
     assert 'content="Rain&lt;maker&gt;&amp;&quot;1&quot;"' in escaped_html
     assert '<span class="logo-text">Rain&lt;maker&gt;&amp;&quot;1&quot;</span>' in escaped_html
+
+
+def test_workspace_version_cli_returns_pure_json(tmp_path):
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(tmp_path),
+        "SELLBIRD_HOME": str(tmp_path / "ws"),
+    }
+    res = subprocess.run(
+        [sys.executable, "-m", "sellbird", "workspace", "version", "--json"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=30,
+    )
+    assert res.returncode == 0, res.stderr
+    data = json.loads(res.stdout)
+    assert data["contract_version"] == 1
+    assert isinstance(data["engine_version"], str) and data["engine_version"]
+    assert isinstance(data["commit"], str) and data["commit"]
+    assert isinstance(data["playwright_version"], str) and data["playwright_version"]
+    assert isinstance(data["chromium_headless_shell_revision"], str) and data["chromium_headless_shell_revision"].isdigit()
+
+
+def test_tray_dependencies_are_optional_in_pyproject():
+    import tomllib
+
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    meta = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    deps = [d.lower() for d in meta["project"]["dependencies"]]
+    assert not any(d.startswith("pystray") for d in deps)
+    assert not any(d.startswith("pillow") for d in deps)
+    tray_extra = [d.lower() for d in meta["project"]["optional-dependencies"]["tray"]]
+    assert any(d.startswith("pystray") for d in tray_extra)
+    assert any(d.startswith("pillow") for d in tray_extra)
+
+
+def test_linkedin_browser_unavailable_when_missing_or_mismatched(tmp_path, monkeypatch):
+    import asyncio
+    from sellbird.integrations import linkedin as li
+
+    rev = li.expected_chromium_headless_shell_revision()
+    assert rev.isdigit()
+
+    # Unset PLAYWRIGHT_BROWSERS_PATH -> unavailable
+    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    assert li.linkedin_browser_available() is False
+    with pytest.raises(li.LinkedInBrowserUnavailable) as exc_info:
+        asyncio.run(li.LinkedInAutomation("a@example.com", "secret").start())
+    assert exc_info.value.code == "linkedin_browser_unavailable"
+
+    # Mismatched revision -> unavailable
+    wrong_dir = tmp_path / "browsers"
+    wrong_exe = wrong_dir / "chromium_headless_shell-999999" / "chrome-headless-shell"
+    wrong_exe.parent.mkdir(parents=True)
+    wrong_exe.write_text("#!/bin/sh\nexit 0\n")
+    wrong_exe.chmod(0o755)
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(wrong_dir))
+    assert li.linkedin_browser_available() is False
+
+    # Matching revision -> available
+    good_exe = wrong_dir / f"chromium_headless_shell-{rev}" / "chrome-headless-shell-mac-arm64" / "chrome-headless-shell"
+    good_exe.parent.mkdir(parents=True)
+    good_exe.write_text("#!/bin/sh\nexit 0\n")
+    good_exe.chmod(0o755)
+    assert li.linkedin_browser_available() is True
+    assert li.find_chromium_headless_shell() == good_exe
+
+
+def test_scout_skips_linkedin_cleanly_when_browser_unavailable(monkeypatch, caplog):
+    import asyncio
+    import logging
+    from types import SimpleNamespace
+    from sellbird.agents.scout import Scout
+
+    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    scout = Scout.__new__(Scout)
+    scout.env = SimpleNamespace(linkedin_email="user@example.com", linkedin_password="pw")
+    with caplog.at_level(logging.WARNING, logger="sellbird.scout"):
+        count = asyncio.run(scout._prospect_via_linkedin())
+    assert count == 0
+    assert any("Skipping LinkedIn prospecting" in r.message for r in caplog.records)

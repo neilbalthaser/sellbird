@@ -8,6 +8,7 @@ protect the user's LinkedIn account from restriction.
 import asyncio
 import json
 import logging
+import os
 import random
 from datetime import date
 from pathlib import Path
@@ -33,6 +34,109 @@ USER_AGENT = (
 MAX_DAILY_SEARCH_PAGES = 20
 MAX_DAILY_PROFILE_VIEWS = 40
 MAX_SEARCH_PAGES_PER_QUERY = 5
+
+LINKEDIN_BROWSER_UNAVAILABLE_CODE = "linkedin_browser_unavailable"
+LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE = (
+    "The optional LinkedIn browser runtime is not installed. "
+    "Install it in Settings to enable LinkedIn prospecting."
+)
+
+
+class LinkedInBrowserUnavailable(RuntimeError):
+    """Raised when the optional Playwright Chromium runtime is not installed or mismatched."""
+
+    code: str = LINKEDIN_BROWSER_UNAVAILABLE_CODE
+
+    def __init__(self, message: str | None = None, *, expected_revision: str = ""):
+        super().__init__(message or LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE)
+        self.expected_revision = expected_revision
+
+
+def expected_chromium_headless_shell_revision() -> str:
+    """Return the chromium-headless-shell revision required by the installed Playwright driver."""
+    try:
+        import playwright
+        pw_root = Path(playwright.__file__).resolve().parent
+        browsers_json = pw_root / "driver" / "package" / "browsers.json"
+        if not browsers_json.is_file():
+            return ""
+        data = json.loads(browsers_json.read_text(encoding="utf-8"))
+        for entry in data.get("browsers", []):
+            if entry.get("name") == "chromium-headless-shell":
+                rev = str(entry.get("revision") or "").strip()
+                if rev:
+                    return rev
+        for entry in data.get("browsers", []):
+            if entry.get("name") == "chromium":
+                rev = str(entry.get("revision") or "").strip()
+                if rev:
+                    return rev
+    except Exception as exc:
+        logger.debug("Could not read Playwright browsers.json: %s", exc)
+    return ""
+
+
+def _dir_has_browser_executable(directory: Path) -> Optional[Path]:
+    """Return the first executable Chromium / headless-shell binary inside ``directory``."""
+    if not directory.is_dir():
+        return None
+    preferred_names = (
+        "chrome-headless-shell",
+        "headless_shell",
+        "Chromium",
+        "Google Chrome for Testing",
+        "chrome",
+    )
+    for root, _dirs, files in os.walk(directory):
+        for name in files:
+            if name in preferred_names:
+                candidate = Path(root) / name
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    return candidate
+    return None
+
+
+def find_chromium_headless_shell(
+    browsers_path: Optional[str | Path] = None,
+    *,
+    expected_revision: Optional[str] = None,
+) -> Optional[Path]:
+    """Locate a matching Playwright Chromium (headless-shell or full) binary.
+
+    Requires ``PLAYWRIGHT_BROWSERS_PATH`` (or explicit ``browsers_path``) to be set
+    and to contain an executable matching the installed Playwright revision.
+    """
+    raw_path = browsers_path if browsers_path is not None else os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")
+    raw_str = str(raw_path).strip()
+    if not raw_str:
+        return None
+    base = Path(raw_str)
+    if not base.is_dir():
+        return None
+
+    rev = expected_revision if expected_revision is not None else expected_chromium_headless_shell_revision()
+    if not rev:
+        return None
+
+    for folder_name in (f"chromium_headless_shell-{rev}", f"chromium-{rev}"):
+        found = _dir_has_browser_executable(base / folder_name)
+        if found is not None:
+            return found
+    return None
+
+
+def linkedin_browser_available(browsers_path: Optional[str | Path] = None) -> bool:
+    """Return True when the optional Chromium runtime for LinkedIn is installed and compatible."""
+    return find_chromium_headless_shell(browsers_path) is not None
+
+
+def ensure_linkedin_browser_available(browsers_path: Optional[str | Path] = None) -> Path:
+    """Return the Chromium executable path or raise ``LinkedInBrowserUnavailable``."""
+    rev = expected_chromium_headless_shell_revision()
+    exe = find_chromium_headless_shell(browsers_path, expected_revision=rev)
+    if exe is None:
+        raise LinkedInBrowserUnavailable(expected_revision=rev)
+    return exe
 
 
 class LinkedInAutomation:
@@ -124,10 +228,25 @@ class LinkedInAutomation:
 
     async def start(self):
         """Launch browser and set up context."""
+        ensure_linkedin_browser_available()
         from playwright.async_api import async_playwright
 
         self._pw = await async_playwright().start()
-        self.browser = await self._pw.chromium.launch(headless=True)
+        try:
+            self.browser = await self._pw.chromium.launch(headless=True)
+        except Exception as exc:
+            pw = self._pw
+            self._pw = None
+            try:
+                await pw.stop()
+            except Exception:
+                pass
+            lowered = str(exc).lower()
+            if "executable doesn't exist" in lowered or "browser" in lowered and "install" in lowered:
+                raise LinkedInBrowserUnavailable(
+                    expected_revision=expected_chromium_headless_shell_revision()
+                ) from exc
+            raise
 
         # Always use the same fingerprint (viewport + UA), whether or not
         # we have saved cookies — a changing fingerprint is a red flag.

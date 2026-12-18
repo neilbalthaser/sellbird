@@ -554,10 +554,11 @@ def run_tray(data_dir: Path, port: int | None = None, *,
     """
     try:
         import pystray
+        import PIL  # noqa: F401
     except ImportError:
         raise TrayUnavailable(
-            "The menu-bar icon runs on macOS and Windows. On Linux, run "
-            "`sellbird dashboard` and `sellbird run` in a terminal or as services.") from None
+            "The menu-bar icon requires the optional tray extra (`pip install 'sellbird[tray]'`). "
+            "You can still run `sellbird dashboard` and `sellbird run` directly.") from None
 
     from sellbird.pidfile import hold_loop_lock, release_loop_lock
 

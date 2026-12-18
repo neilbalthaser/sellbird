@@ -1842,6 +1842,16 @@ async function loadSettings() {
   document.getElementById('m365-tenant').value = data.m365_tenant_id || '';
   document.getElementById('linkedin-email').value = data.linkedin_email || '';
   document.getElementById('cf-account-id').value = data.cloudflare_account_id || '';
+  const liNote = document.getElementById('linkedin-browser-note');
+  if (liNote) {
+    if (data.linkedin_browser_available === false) {
+      liNote.textContent = data.linkedin_browser_message || 'The optional LinkedIn browser runtime is not installed. Install it in Settings to enable LinkedIn prospecting.';
+      liNote.style.display = '';
+    } else {
+      liNote.textContent = '';
+      liNote.style.display = 'none';
+    }
+  }
 
   savedPh('gmail-secret', data.gmail_client_secret_set, 'Enter client secret');
   savedPh('smtp-pass', data.smtp_password_set, 'Enter password / app password');

@@ -415,13 +415,25 @@ async def get_setup_status():
     })
 
     # 7. LinkedIn (optional)
+    from sellbird.integrations.linkedin import (
+        LINKEDIN_BROWSER_UNAVAILABLE_CODE,
+        LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE,
+        linkedin_browser_available,
+    )
     linkedin_email = env_vars.get("LINKEDIN_EMAIL", "") or os.getenv("LINKEDIN_EMAIL", "")
     linkedin_pass = env_vars.get("LINKEDIN_PASSWORD", "") or os.getenv("LINKEDIN_PASSWORD", "")
+    li_browser_ok = linkedin_browser_available()
     checks.append({
         "id": "linkedin", "label": "Connect LinkedIn",
-        "done": bool(linkedin_email) and bool(linkedin_pass),
+        "done": bool(linkedin_email) and bool(linkedin_pass) and li_browser_ok,
         "required": False,
-        "help": "Optional. Enter your LinkedIn credentials in Settings to enable LinkedIn prospecting.",
+        "browser_available": li_browser_ok,
+        "error_code": None if li_browser_ok else LINKEDIN_BROWSER_UNAVAILABLE_CODE,
+        "help": (
+            "Optional. Enter your LinkedIn credentials in Settings to enable LinkedIn prospecting."
+            if li_browser_ok
+            else LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE
+        ),
     })
 
     # 8. Cloudflare (optional)
@@ -751,6 +763,13 @@ async def get_settings():
     provider = _current_provider()
     sal_mail = await _sal_mail_status() if provider == "sal" else None
 
+    from sellbird.integrations.linkedin import (
+        LINKEDIN_BROWSER_UNAVAILABLE_CODE,
+        LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE,
+        linkedin_browser_available,
+    )
+    li_browser_ok = linkedin_browser_available()
+
     return {
         "provider": provider,
         "sal_mail": sal_mail,
@@ -759,6 +778,9 @@ async def get_settings():
         "instantly_api_key_set": is_set("INSTANTLY_API_KEY"),
         "linkedin_email": env_vars.get("LINKEDIN_EMAIL", ""),
         "linkedin_password_set": is_set("LINKEDIN_PASSWORD"),
+        "linkedin_browser_available": li_browser_ok,
+        "linkedin_browser_error_code": None if li_browser_ok else LINKEDIN_BROWSER_UNAVAILABLE_CODE,
+        "linkedin_browser_message": "" if li_browser_ok else LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE,
         "cloudflare_account_id": env_vars.get("CLOUDFLARE_ACCOUNT_ID", ""),
         "cloudflare_api_token_set": is_set("CLOUDFLARE_API_TOKEN"),
         "gmail_client_id": env_vars.get("GMAIL_CLIENT_ID", ""),
