@@ -223,7 +223,7 @@ def _render(func, mode, armed=False):
         pytest.skip("node is not installed")
     source = (PROJECT_ROOT / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
     parts = [re.search(rf"^function {name}\(.*?^}}\n", source, re.S | re.M).group(0)
-             for name in ("escHtml", "sendingModeBanner", "sendingModeCard")]
+             for name in ("escHtml", "appName", "appNameHtml", "sendingModeBanner", "sendingModeCard")]
     script = ("const icon = () => '';\n" + "\n".join(parts) +
               f"\nlet _modeBusy = false, _autopilotArmed = {json.dumps(armed)};"
               f"\nprocess.stdout.write({func}({json.dumps(mode)}));")

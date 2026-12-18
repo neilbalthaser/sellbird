@@ -21,6 +21,7 @@ import re
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from sellbird.brand import app_name as _app_name
 from sellbird.mailboxes import (
     HARD_MAX_INBOX_CAP, MAIN, ConnectRefused, MailboxStore, build_provider,
     check_provider_allows_inboxes, connect_oauth_mailbox, connect_sal_mailbox,
@@ -114,7 +115,7 @@ async def list_inboxes(request: Request):
             elif acct is not None and acct.get("is_managed_by_sal"):
                 sal_issue = (
                     "Currently managed by Sal. Open Sal Settings → Mail, edit this account, and turn "
-                    "\"Sal manages this inbox\" off so Sellbird can manage replies, bounces, and sending."
+                    f"\"Sal manages this inbox\" off so {_app_name()} can manage replies, bounces, and sending."
                 )
             elif acct is not None and not acct.get("can_send"):
                 sal_issue = "Sending is not yet enabled for this account type in Sal. Use a Gmail or SMTP/IMAP account."
@@ -297,7 +298,7 @@ def _connect_problem(kind: str, env) -> str:
     if kind == "gmail":
         client_id = (getattr(env, "gmail_client_id", "") or "").strip()
         if not client_id or not (getattr(env, "gmail_client_secret", "") or "").strip():
-            return ("Google sign-in isn't set up yet. Sellbird signs in to Gmail through "
+            return (f"Google sign-in isn't set up yet. {_app_name()} signs in to Gmail through "
                     "your own Google OAuth client, so it needs its Client ID and secret first.")
         if not _GOOGLE_CLIENT_ID.match(client_id):
             return ("The Google Client ID in Settings isn't a real one. It looks like "
@@ -306,7 +307,7 @@ def _connect_problem(kind: str, env) -> str:
     if kind == "microsoft":
         client_id = (getattr(env, "m365_client_id", "") or "").strip()
         if not client_id:
-            return ("Microsoft sign-in isn't set up yet. Sellbird signs in through your own "
+            return (f"Microsoft sign-in isn't set up yet. {_app_name()} signs in through your own "
                     "Microsoft app registration, so it needs its Application (client) ID first.")
         if not _GUID.match(client_id):
             return ("The Microsoft Application (client) ID in Settings isn't a real one. It "
@@ -524,7 +525,7 @@ async def _connect_sal(body: dict, config, env):
     if acct.get("is_managed_by_sal"):
         return _refuse(
             "This inbox is currently managed by Sal. Open Sal Settings → Mail, edit this account, and turn "
-            "\"Sal manages this inbox\" off before adding it to Sellbird — otherwise Sal's automatic inbox "
+            f"\"Sal manages this inbox\" off before adding it to {_app_name()} — otherwise Sal's automatic inbox "
             "triage can move prospect replies and bounces out of INBOX and mix outreach into your Daily Brief.",
             409,
         )

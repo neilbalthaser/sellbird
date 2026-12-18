@@ -205,6 +205,9 @@ svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: no
   -webkit-mask: url('/static/sellbird-signature.svg') center / contain no-repeat;
           mask: url('/static/sellbird-signature.svg') center / contain no-repeat;
 }
+.logo-text {
+  display: inline-block; font: 650 18px/1 var(--sans); letter-spacing: -0.025em; color: var(--fg);
+}
 .engine {
   display: inline-flex; align-items: center; gap: 8px; min-height: 44px; min-width: 0;
   padding: 0 10px; border: 0; border-radius: var(--r-md); background: transparent;

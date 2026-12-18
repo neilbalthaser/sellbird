@@ -235,3 +235,41 @@ def test_web_app_uses_generic_host_prompt_handler():
     app_js = (Path(__file__).resolve().parent.parent / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
     assert "messageHandlers.hostPrompt" in app_js
     assert "messageHandlers.salPrompt" not in app_js
+    for host_tool in ("sellbird_workspace", "sellbird_people", "sellbird_outreach", "sellbird_social"):
+        assert host_tool not in app_js
+
+
+def test_brand_rendering_defaults_and_custom_app_name(monkeypatch):
+    from sellbird import brand
+
+    raw_html = (Path(__file__).resolve().parent.parent / "sellbird" / "web" / "index.html").read_text(encoding="utf-8")
+
+    # Default (unset) keeps Sellbird branding and injects meta tag
+    monkeypatch.delenv("SELLBIRD_APP_NAME", raising=False)
+    assert brand.app_name() == "Sellbird"
+    assert brand.is_custom_brand() is False
+    default_html = brand.render_branded_html(raw_html)
+    assert '<meta name="app-display-name" content="Sellbird">' in default_html
+    assert '<span class="logo" role="img" aria-label="Sellbird"></span>' in default_html
+
+    # Custom host display name replaces header wordmark, titles, and visible prose cleanly
+    monkeypatch.setenv("SELLBIRD_APP_NAME", "Rainmaker")
+    assert brand.app_name() == "Rainmaker"
+    assert brand.is_custom_brand() is True
+    branded_html = brand.render_branded_html(raw_html)
+    assert '<meta name="app-display-name" content="Rainmaker">' in branded_html
+    assert "<title>Rainmaker</title>" in branded_html
+    assert '<span class="logo-text">Rainmaker</span>' in branded_html
+    assert 'aria-label="Rainmaker, Today"' in branded_html
+    assert "'rainmaker-never-email.csv'" in branded_html
+    assert "What is Rainmaker?" in branded_html
+    assert "Everything Rainmaker does" in branded_html
+    assert "@sellbirdagent" not in branded_html
+    # Honest AGPL-3.0 engine attribution stays intact in About
+    assert "powered by the Sellbird open-source outreach engine (AGPL-3.0)" in branded_html
+
+    # Escapes HTML special characters safely
+    monkeypatch.setenv("SELLBIRD_APP_NAME", 'Rain<maker>&"1"\n')
+    escaped_html = brand.render_branded_html(raw_html)
+    assert 'content="Rain&lt;maker&gt;&amp;&quot;1&quot;"' in escaped_html
+    assert '<span class="logo-text">Rain&lt;maker&gt;&amp;&quot;1&quot;</span>' in escaped_html

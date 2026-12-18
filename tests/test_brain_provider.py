@@ -587,7 +587,7 @@ def test_dashboard_codex_quota_client_follows_the_configured_model(client, monke
     assert built == ["gpt-5.5"]
 
 
-def _render_js(func: str, data, helpers=("escHtml", "formatDate")) -> str:
+def _render_js(func: str, data, helpers=("escHtml", "appName", "appNameHtml", "formatDate")) -> str:
     """Run one app.js render function (and the helpers it uses) under node."""
     import json
     import re

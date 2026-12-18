@@ -112,7 +112,8 @@ def _render_panel(prospect, data, armed=False):
         pytest.skip("node is not installed")
     source = (Path(__file__).resolve().parent.parent / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
     parts = []
-    for pattern in (r"^function escHtml\(.*?^}\n", r"^function own\(.*?^}\n",
+    for pattern in (r"^function escHtml\(.*?^}\n", r"^function appName\(.*?^}\n",
+                    r"^function appNameHtml\(.*?^}\n", r"^function own\(.*?^}\n",
                     r"^const OPT_OUT_RULES = \{.*?^\};\n", r"^function optOutPanel\(.*?^}\n"):
         match = re.search(pattern, source, re.S | re.M)
         assert match, pattern

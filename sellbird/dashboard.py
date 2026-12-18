@@ -35,6 +35,7 @@ from starlette.routing import Mount
 logger = logging.getLogger("sellbird.dashboard")
 
 from sellbird import agent_policy  # noqa: E402
+from sellbird import brand as _brand  # noqa: E402
 from sellbird import dashboard_auth as auth  # noqa: E402
 from sellbird.paths import PACKAGE_ROOT, PROJECT_ROOT, is_checkout  # noqa: E402
 from sellbird import storage  # noqa: E402
@@ -295,8 +296,9 @@ async def get_setup_status():
     checks = []
 
     # 1. Venv
+    app_label = _brand.app_name()
     checks.append({
-        "id": "venv", "label": "Install Sellbird",
+        "id": "venv", "label": f"Install {app_label}",
         # An installed app (pipx) has no checkout venv to make.
         "done": (not is_checkout(PACKAGE_ROOT)) or (PACKAGE_ROOT / ".venv").is_dir(),
         "required": True,
@@ -348,7 +350,7 @@ async def get_setup_status():
             sal_reachable = False
         if not sal_reachable:
             provider_done = False
-            provider_help = "Sal's local mail bridge isn't reachable. Reopen Sellbird inside Sal."
+            provider_help = f"Sal's local mail bridge isn't reachable. Reopen {app_label} inside Sal."
         elif is_sal_dry_run():
             provider_done = True
             provider_help = "Demo Dry-Run mode active (simulated sending)."
@@ -397,19 +399,19 @@ async def get_setup_status():
         except Exception:
             pass
     checks.append({
-        "id": "config", "label": "Tell Sellbird about your company",
+        "id": "config", "label": f"Tell {app_label} about your company",
         "done": config_valid,
         "required": True,
-        "help": "What you sell and who you sell to. Fill in Your company, or ask your agent to train Sellbird on your website.",
+        "help": f"What you sell and who you sell to. Fill in Your company, or ask your agent to train {app_label} on your website.",
     })
 
     # 6. Product trained
     product_trained = (PROJECT_ROOT / "skills" / "product_knowledge.md").exists()
     checks.append({
-        "id": "product_trained", "label": "Teach Sellbird your product",
+        "id": "product_trained", "label": f"Teach {app_label} your product",
         "done": product_trained,
         "required": True,
-        "help": "Sellbird reads your website to learn what you sell. Ask your agent: \"Train Sellbird on my website.\"",
+        "help": f"{app_label} reads your website to learn what you sell. Ask your agent: \"Train {app_label} on my website.\"",
     })
 
     # 7. LinkedIn (optional)
@@ -451,7 +453,7 @@ async def get_setup_status():
         "required": provider != "instantly",
         "help": ("A new mailbox needs 2-4 weeks of warmup before cold email, and warmup "
                  "keeps it out of spam after that. We recommend TrulyInbox: connect it and "
-                 "Sellbird shows whether your mailbox is warmed."),
+                 f"{app_label} shows whether your mailbox is warmed."),
         "link": ti.AFFILIATE_URL,
     })
 
@@ -468,7 +470,7 @@ async def get_setup_status():
         "done": bool(finding) or paid_finding,
         "required": False,
         "shown": True,
-        "help": ("Sellbird finds both for free: businesses from OpenStreetMap, people from each "
+        "help": (f"{app_label} finds both for free: businesses from OpenStreetMap, people from each "
                  "company's own site. When the free list runs thin, these are the ones we recommend."),
         "recommend": [recommended.job("businesses"), recommended.job("people")],
         "disclosure": recommended.DISCLOSURE,
@@ -553,8 +555,11 @@ async def get_suite():
         agent_off = (await state.get_setting(AGENT_ACCESS_KEY) or "") == "off"
         meetings = await count("SELECT COUNT(*) AS n FROM meetings")
 
+        app_label = _brand.app_name()
+        suite_labels = {**SUITE_STATES, "hosted": f"Coming with hosted {app_label}"}
+
         def part(name, what, st, screen, detail=""):
-            return {"name": name, "what": what, "state": st, "label": SUITE_STATES[st],
+            return {"name": name, "what": what, "state": st, "label": suite_labels[st],
                     "screen": screen, "detail": detail}
 
         groups = [
@@ -587,7 +592,7 @@ async def get_suite():
                      "on" if watches else "off", "mentionsetup", f"{watches} watched" if watches else ""),
                 part("Phone line", "Answers calls and books visits. Needs an address the internet can reach.",
                      "hosted", ""),
-                part("Hosted forms", "A form Sellbird hosts on your own address.", "hosted", ""),
+                part("Hosted forms", f"A form {app_label} hosts on your own address.", "hosted", ""),
             ]},
             {"name": "Meetings and pipeline", "parts": [
                 part("Your booking link", "Replies offer your own booking link, and a booking stops follow-ups.",
@@ -595,7 +600,7 @@ async def get_suite():
                 part("Stages and deals", "Everyone by stage, with deal value, next step and history.", "on", "prospects"),
                 part("Events and webhooks", "Send every reply, lead, booking and stage change to your other tools.",
                      "on" if hooks else "off", "events"),
-                part("Your agent", "Your coding agent reads Sellbird and drafts for you. Never sends on its own.",
+                part("Your agent", f"Your coding agent reads {app_label} and drafts for you. Never sends on its own.",
                      "off" if agent_off else "on", "agent"),
             ]},
         ]
@@ -938,10 +943,10 @@ async def suggest_offer():
         ideas = await suggest_offers(brain, config)
     except Exception as e:
         logger.warning(f"Offer suggestions failed: {e}")
-        return JSONResponse({"error": "Sellbird couldn't come up with offers just now. Try again."},
+        return JSONResponse({"error": f"{_brand.app_name()} couldn't come up with offers just now. Try again."},
                             status_code=502)
     if not ideas:
-        return JSONResponse({"error": "Sellbird couldn't come up with offers just now. Try again."},
+        return JSONResponse({"error": f"{_brand.app_name()} couldn't come up with offers just now. Try again."},
                             status_code=502)
     return {"ideas": ideas}
 
@@ -1035,7 +1040,7 @@ async def save_company_route(request: Request):
             msg = (
                 "Email writing rules saved. New drafts and previews use them right away."
                 if saved else
-                "Email writing rules cleared. Sellbird will use its built-in defaults."
+                f"Email writing rules cleared. {_brand.app_name()} will use its built-in defaults."
             )
             return {"success": True, "message": msg, "active": bool(saved)}
         save_company(_offer_config_file(), section, fields)
@@ -1353,11 +1358,15 @@ async def start_sellbird():
     global _sellbird_process, _sellbird_started_at
 
     if _check_sellbird_pid():
-        return {"success": False, "message": "Sellbird is already running."}
+        return {"success": False, "message": f"{_brand.app_name()} is already running."}
     from sellbird.main import _needs_setup
     if _needs_setup():
-        return {"success": False,
-                "message": "Sellbird isn't set up yet. Run `sellbird setup` in a terminal first."}
+        msg = (
+            f"{_brand.app_name()} isn't set up yet. Complete Your company setup first."
+            if _brand.is_custom_brand() else
+            "Sellbird isn't set up yet. Run `sellbird setup` in a terminal first."
+        )
+        return {"success": False, "message": msg}
 
     # Ensure data dir exists
     (PROJECT_ROOT / "data").mkdir(parents=True, exist_ok=True)
@@ -1386,7 +1395,7 @@ async def start_sellbird():
             log_handle.close()
     except Exception as e:
         logger.warning("Failed to start Sellbird: %s", e)
-        return {"success": False, "message": f"Failed to start Sellbird: {e}"}
+        return {"success": False, "message": f"Failed to start {_brand.app_name()}: {e}"}
     _sellbird_started_at = datetime.now()
     # The loop writes its own PID file once it holds the loop lock. Writing
     # the child's PID here would overwrite a running loop's record if this
@@ -1401,7 +1410,7 @@ async def stop_sellbird():
 
     pid = _check_sellbird_pid()
     if not pid:
-        return {"success": False, "message": "Sellbird is not running."}
+        return {"success": False, "message": f"{_brand.app_name()} is not running."}
 
     own = _sellbird_process if _sellbird_process and _sellbird_process.pid == pid else None
 
@@ -1433,7 +1442,7 @@ async def stop_sellbird():
     if alive():
         # Started by another user, or from an elevated terminal on Windows.
         return {"success": False,
-                "message": f"Couldn't stop Sellbird (pid {pid}). Stop it where it was started."}
+                "message": f"Couldn't stop {_brand.app_name()} (pid {pid}). Stop it where it was started."}
 
     _sellbird_process = None
     _sellbird_started_at = None
@@ -2200,7 +2209,7 @@ async def send_test_event():
     payload = {"id": "evt_test_" + uuid.uuid4().hex[:12], "type": events.TEST_EVENT,
                "created_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
                "api_version": events.API_VERSION,
-               "data": {"message": "A test event from your Sellbird dashboard."}}
+               "data": {"message": f"A test event from your {_brand.app_name()} dashboard."}}
     results = []
     async with httpx.AsyncClient(timeout=events.TIMEOUT_SECONDS, follow_redirects=False) as client:
         for ep, shown in zip(endpoints, events.describe_endpoints(config)):
@@ -3247,7 +3256,7 @@ async def set_sending_mode(request: Request):
     if refused:
         return refused
     if mode == "autopilot" and body.get("confirm") != "autopilot":
-        return _refuse('Type "autopilot" to confirm: Sellbird will send email without asking you.', 400)
+        return _refuse(f'Type "autopilot" to confirm: {_brand.app_name()} will send email without asking you.', 400)
     path = _resolve_config_file()
     try:
         set_require_approval(mode == "approval", path)
@@ -3329,7 +3338,7 @@ async def outbox_draft(request: Request):
             prospect = await state.get_prospect_by_email(requested_email)
             if prospect is None:
                 return JSONResponse(
-                    {"success": False, "message": f"No prospect found for '{requested_email}'. Add them in People first before drafting in Sellbird."},
+                    {"success": False, "message": f"No prospect found for '{requested_email}'. Add them in People first before drafting in {_brand.app_name()}."},
                     status_code=400,
                 )
             prospect_id = prospect.id
@@ -3470,7 +3479,7 @@ async def outbox_draft(request: Request):
             "to_email": to_email,
             "subject": subject,
             "held_for_review": bool(hold_note),
-            "message": "Draft queued in Sellbird Outbox awaiting your individual approval.",
+            "message": f"Draft queued in {_brand.app_name()} Outbox awaiting your individual approval.",
         }
     except Exception as e:
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)
@@ -3783,7 +3792,7 @@ async def mark_prospect_sent(prospect_id: str, request: Request):
             await state.set_setting(key, current)
             if prospect_id in await _sellbird_committed_ids():
                 await state.delete_setting(key)
-                return _refuse("Sellbird has already approved or sent an email to this person. "
+                return _refuse(f"{_brand.app_name()} has already approved or sent an email to this person. "
                                "Check the Outbox.")
             await state.update_prospect_status(prospect_id, "contacted")
             # Anything Sellbird had queued for them must not go out as well.
@@ -4756,7 +4765,7 @@ async def get_live_status():
 
     next_tab = ""   # where the next step is done, when it's done in the dashboard
     if reading or finding:
-        next_up = "Wait. Sellbird is working. This page updates by itself."
+        next_up = f"Wait. {_brand.app_name()} is working. This page updates by itself."
     elif finding_emails:
         next_up = "Wait. Emails are being found."
     elif stopped:
@@ -4844,15 +4853,17 @@ async def get_today():
         }
 
         # Ordered by how much it blocks Sellbird from doing anything at all.
+        app_label = _brand.app_name()
         brain = await _brain_status()
         if brain.get("status") == "paused":
-            who = {"codex": "Codex", "sal": "Sal"}.get(brain.get("provider"), "Sellbird's model")
+            who = {"codex": "Codex", "sal": "Sal"}.get(brain.get("provider"), f"{app_label}'s model")
             items.append({
                 "key": "brain-paused", "tone": "bad",
-                "title": f"{who} is paused, so Sellbird is waiting",
+                "title": f"{who} is paused, so {app_label} is waiting",
                 "detail": (str(brain.get("reason") or "It can't be used right now.")[:300] +
-                           " Replies and queued emails are untouched; Sellbird resumes "
-                           "once it's fixed. sellbird status --check says what's wrong."),
+                           f" Replies and queued emails are untouched; {app_label} resumes "
+                           "once it's fixed."
+                           + ("" if _brand.is_custom_brand() else " sellbird status --check says what's wrong.")),
                 "action": "Open the log", "tab": "controls",
             })
 
@@ -4861,9 +4872,9 @@ async def get_today():
         if rules_problem:
             items.append({
                 "key": "email-rules", "tone": "bad",
-                "title": "Sellbird isn't writing emails: your email rules can't be used",
+                "title": f"{app_label} isn't writing emails: your email rules can't be used",
                 "detail": (f"{rules_problem}. Fix the file, or clear writer.email_rules "
-                           "to use Sellbird's built-in rules."),
+                           f"to use {app_label}'s built-in rules."),
                 "action": "Open the log", "tab": "controls",
             })
 
@@ -4908,7 +4919,7 @@ async def get_today():
                        if c.get("required") and not c.get("done")]
             items.append({
                 "key": "setup", "tone": "warn",
-                "title": "Finish setting Sellbird up",
+                "title": f"Finish setting {app_label} up",
                 # "Add your keys, connect your email": one sentence, not three titles.
                 "detail": ", ".join(m if i == 0 else m[:1].lower() + m[1:] for i, m in enumerate(missing[:3]))
                           or "Some required steps are incomplete.",
@@ -4921,7 +4932,7 @@ async def get_today():
                 "title": (f"{len(proposed)} signal waiting for your confirmation"
                           if len(proposed) == 1
                           else f"{len(proposed)} signals waiting for your confirmation"),
-                "detail": ("Sellbird won't collect anything you haven't approved. "
+                "detail": (f"{app_label} won't collect anything you haven't approved. "
                            "Confirm which signals define a good prospect for you."),
                 "action": "Review signals", "tab": "signals",
             })
@@ -4960,7 +4971,7 @@ async def get_today():
                 "key": "leads", "tone": "warn",
                 "title": ("1 new lead has no answer yet" if leads_waiting == 1
                           else f"{leads_waiting} new leads have no answer yet"),
-                "detail": ("Someone reached out. Sellbird drafts a first answer on its next cycle, "
+                "detail": (f"Someone reached out. {app_label} drafts a first answer on its next cycle, "
                            "or your agent can. A drafted answer waits in the Outbox."),
                 "action": "Open leads", "tab": "leads",
             })
@@ -4972,7 +4983,7 @@ async def get_today():
                 "key": "social", "tone": "warn",
                 "title": ("1 social post drafted" if posts_waiting == 1
                           else f"{posts_waiting} social posts drafted"),
-                "detail": "Each waits for your approval. Nothing is posted until you say so, and Sellbird never posts itself.",
+                "detail": f"Each waits for your approval. Nothing is posted until you say so, and {app_label} never posts itself.",
                 "action": "Review", "tab": "social",
             })
 
@@ -4992,7 +5003,7 @@ async def get_today():
                 "key": "needs-human", "tone": "bad",
                 "title": (f"{needs_human} conversation needs you" if needs_human == 1
                           else f"{needs_human} conversations need you"),
-                "detail": ("Sellbird stopped and handed these over: an escalation, or a "
+                "detail": (f"{app_label} stopped and handed these over: an escalation, or a "
                            "reply it had no safe answer for. Reply yourself, then close "
                            "it or hand it back."),
                 "action": "Read them", "tab": "conversations",
@@ -5015,7 +5026,7 @@ async def get_today():
                 "key": "replies", "tone": "good",
                 "title": (f"{open_convos} live conversation" if open_convos == 1
                           else f"{open_convos} live conversations"),
-                "detail": "People replied. Check how Sellbird is handling them.",
+                "detail": f"People replied. Check how {app_label} is handling them.",
                 "action": "Read conversations", "tab": "conversations",
             })
 
@@ -5086,10 +5097,11 @@ async def get_signals():
                 })
             if rows:
                 meta = CATEGORY_META.get(cat, {})
+                blurb = meta.get("blurb", "").replace("Sellbird", _brand.app_name())
                 groups.append({
                     "key": cat,
                     "label": meta.get("label", cat.title()),
-                    "blurb": meta.get("blurb", ""),
+                    "blurb": blurb,
                     "signals": rows,
                 })
         for sig in codes:
@@ -5425,7 +5437,7 @@ async def static_file(path: str):
 
 @app.get("/", response_class=HTMLResponse)
 async def dashboard():
-    return (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    return _brand.render_branded_html((WEB_DIR / "index.html").read_text(encoding="utf-8"))
 
 
 class DashboardSetupError(Exception):
