@@ -86,16 +86,18 @@ def render_branded_html(raw_html: str, name: str | None = None) -> str:
 
     parts = _HTML_TOKEN_RE.split(out)
     for i in range(0, len(parts), 2):
-        parts[i] = _PROSE_BRAND_RE.sub(escaped, parts[i])
+        parts[i] = _PROSE_BRAND_RE.sub(lambda _: escaped, parts[i])
     out = "".join(parts)
 
+    about_section = (
+        '<div class="help-section">\n'
+        '    <h2>About</h2>\n'
+        f'    <p>{escaped} runs locally on your computer, powered by the Sellbird open-source outreach engine (AGPL-3.0). '
+        '<a href="https://github.com/neilbalthaser/sellbird" target="_blank" rel="noopener">View source</a>.</p>\n'
+        '  </div>'
+    )
     out = _NEWS_SECTION_RE.sub(
-        (
-            '<div class="help-section">\n'
-            '    <h2>About</h2>\n'
-            f'    <p>{escaped} runs locally on your Mac, powered by the Sellbird open-source outreach engine (AGPL-3.0).</p>\n'
-            '  </div>'
-        ),
+        lambda _: about_section,
         out,
         count=1,
     )

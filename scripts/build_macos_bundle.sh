@@ -3,20 +3,24 @@
 # build_macos_bundle.sh — Build reproducible, signed macOS arm64 bundles for
 # the Sellbird outreach engine and its optional LinkedIn Chromium add-on.
 #
-# Release usage (strict: clean tree, tag rainmaker-engine-v<ver> on HEAD and origin):
-#   ./scripts/build_macos_bundle.sh
+# Release usage (strict: clean tree, tag <tag-prefix><ver> on HEAD and origin):
+#   ./scripts/build_macos_bundle.sh --base-url <url> --key-file <pem>
 #
 # Local smoke/dev build (skips git cleanliness & remote tag check):
-#   ./scripts/build_macos_bundle.sh --allow-dirty
+#   ./scripts/build_macos_bundle.sh --allow-dirty --skip-sign
 #
 # Options:
-#   --version <ver>     Override engine version (default: pyproject.toml version)
-#   --base-url <url>    Public R2 base URL (default: https://pub-52a483098f834f488790ad3c9c23f5d7.r2.dev/rainmaker)
-#   --key-file <path>   Ed25519 private key PEM (default: ~/.sal-signing/rainmaker-ed25519.pem)
-#   --out-dir <dir>     Output directory (default: ./dist)
-#   --allow-dirty       Allow uncommitted working tree & untagged HEAD (dev smoke only)
-#   --skip-sign         Skip Ed25519 signing of manifest.json (CI/dry-run only)
-#   --skip-tests        Skip full CPython 3.12 pytest suite (local script dev only)
+#   --version <ver>          Override engine version (default: pyproject.toml version)
+#   --artifact-prefix <pfx>  Tarball filename prefix (default: sellbird)
+#   --tag-prefix <pfx>       Git release tag prefix (default: sellbird-engine-v)
+#   --bundle-label <label>   Title label in THIRD_PARTY_NOTICES (default: SELLBIRD)
+#   --smoke-app-name <name>  SELLBIRD_APP_NAME used in /tmp smoke test (default: Sellbird)
+#   --base-url <url>         Public download base URL (default: https://example.invalid/sellbird)
+#   --key-file <path>        Ed25519 private key PEM (required unless --skip-sign)
+#   --out-dir <dir>          Output directory (default: ./dist)
+#   --allow-dirty            Allow uncommitted working tree & untagged HEAD (dev smoke only)
+#   --skip-sign              Skip Ed25519 signing of manifest.json (CI/dry-run only)
+#   --skip-tests             Skip full CPython 3.12 pytest suite (local script dev only)
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -26,8 +30,12 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=_bundle_python.sh
 source "$SCRIPT_DIR/_bundle_python.sh"
 
-BASE_URL="https://pub-52a483098f834f488790ad3c9c23f5d7.r2.dev/rainmaker"
-KEY_FILE="$HOME/.sal-signing/rainmaker-ed25519.pem"
+ARTIFACT_PREFIX="sellbird"
+TAG_PREFIX="sellbird-engine-v"
+BUNDLE_LABEL="SELLBIRD"
+SMOKE_APP_NAME="Sellbird"
+BASE_URL="https://example.invalid/sellbird"
+KEY_FILE=""
 OUT_DIR="$REPO_ROOT/dist"
 CACHE_DIR="$HOME/Library/Caches/sellbird-bundle"
 VERSION_OVERRIDE=""
@@ -38,6 +46,10 @@ SKIP_TESTS=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --version) VERSION_OVERRIDE="$2"; shift 2 ;;
+        --artifact-prefix) ARTIFACT_PREFIX="$2"; shift 2 ;;
+        --tag-prefix) TAG_PREFIX="$2"; shift 2 ;;
+        --bundle-label) BUNDLE_LABEL="$2"; shift 2 ;;
+        --smoke-app-name) SMOKE_APP_NAME="$2"; shift 2 ;;
         --base-url) BASE_URL="${2%/}"; shift 2 ;;
         --key-file) KEY_FILE="$2"; shift 2 ;;
         --out-dir) OUT_DIR="$2"; shift 2 ;;
@@ -45,7 +57,7 @@ while [[ $# -gt 0 ]]; do
         --skip-sign) SKIP_SIGN=1; shift ;;
         --skip-tests) SKIP_TESTS=1; shift ;;
         -h|--help)
-            sed -n '2,22p' "$0"
+            sed -n '2,25p' "$0"
             exit 0
             ;;
         *)
@@ -78,24 +90,25 @@ if [[ "$SKIP_SIGN" -eq 0 ]]; then
         echo "ERROR: OpenSSL 3 is required for Ed25519 signing (brew install openssl@3)." >&2
         exit 1
     }
-    if [[ ! -f "$KEY_FILE" ]]; then
-        echo "ERROR: Signing key not found at $KEY_FILE" >&2
+    if [[ -z "$KEY_FILE" || ! -f "$KEY_FILE" ]]; then
+        echo "ERROR: Pass --key-file <path-to-ed25519.pem> (or --skip-sign for unsigned dry-runs)." >&2
         exit 1
     fi
 fi
 
 # Read project version from pyproject.toml (compatible with macOS system Python 3.9+)
-ENGINE_VERSION="${VERSION_OVERRIDE:-$(python3 -c "
-import pathlib, re
-text = pathlib.Path('$REPO_ROOT/pyproject.toml').read_text(encoding='utf-8')
-m = re.search(r'(?m)^version\s*=\s*\"([^\"]+)\"', text)
-assert m, 'version not found in pyproject.toml'
+ENGINE_VERSION="${VERSION_OVERRIDE:-$(python3 - "$REPO_ROOT/pyproject.toml" <<'PYEOF'
+import pathlib, re, sys
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
+assert m, "version not found in pyproject.toml"
 print(m.group(1))
-")}"
-RELEASE_TAG="rainmaker-engine-v${ENGINE_VERSION}"
+PYEOF
+)}"
+RELEASE_TAG="${TAG_PREFIX}${ENGINE_VERSION}"
 HEAD_COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
-echo "==> Building Rainmaker engine v${ENGINE_VERSION} (commit ${HEAD_COMMIT:0:12})"
+echo "==> Building ${ARTIFACT_PREFIX} engine v${ENGINE_VERSION} (commit ${HEAD_COMMIT:0:12})"
 
 # 1. Preconditions
 if [[ "$ALLOW_DIRTY" -eq 0 ]]; then
@@ -106,7 +119,7 @@ if [[ "$ALLOW_DIRTY" -eq 0 ]]; then
     TAG_COMMIT="$(git -C "$REPO_ROOT" rev-list -n 1 "$RELEASE_TAG" 2>/dev/null || true)"
     if [[ "$TAG_COMMIT" != "$HEAD_COMMIT" ]]; then
         echo "ERROR: Release tag '$RELEASE_TAG' does not point to HEAD ($HEAD_COMMIT)." >&2
-        echo "       Run: git tag -a $RELEASE_TAG -m 'Rainmaker engine $ENGINE_VERSION' && git push origin $RELEASE_TAG" >&2
+        echo "       Run: git tag -a $RELEASE_TAG -m 'Sellbird engine $ENGINE_VERSION' && git push origin $RELEASE_TAG" >&2
         exit 1
     fi
     REMOTE_TAG_CHECK="$(git -C "$REPO_ROOT" ls-remote --tags origin "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}")"
@@ -119,7 +132,7 @@ else
     echo "    WARNING: --allow-dirty set; skipping git cleanliness and remote tag checks (DEV SMOKE ONLY)."
 fi
 
-WORK_DIR="$(mktemp -d /tmp/rainmaker-bundle.XXXXXX)"
+WORK_DIR="$(mktemp -d /tmp/sellbird-bundle.XXXXXX)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 SRC_STAGE="$WORK_DIR/src"
@@ -132,7 +145,7 @@ mkdir -p "$SRC_STAGE" "$ENGINE_ROOT" "$ADDON_ROOT" "$WHEEL_DIR" "$CACHE_DIR" "$O
 if [[ "$ALLOW_DIRTY" -eq 0 ]]; then
     git -C "$REPO_ROOT" archive HEAD | tar -x -C "$SRC_STAGE"
 else
-    rsync -a --exclude='.git' --exclude='.venv' --exclude='dist' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.ai.hellopartner.context.json' "$REPO_ROOT/" "$SRC_STAGE/"
+    rsync -a --exclude='.git' --exclude='.venv' --exclude='dist' --exclude='__pycache__' --exclude='.pytest_cache' "$REPO_ROOT/" "$SRC_STAGE/"
 fi
 
 # Embed exact build commit inside the staged source copy (never touches the repo working tree)
@@ -159,7 +172,7 @@ echo "==> Installing hash-pinned dependencies from requirements-bundle.lock..."
 echo "==> Building sellbird wheel in isolated build env..."
 BUILD_VENV="$WORK_DIR/build_venv"
 "$ENGINE_PY" -m venv "$BUILD_VENV"
-"$BUILD_VENV/bin/python3" -m pip install --quiet --no-input --disable-pip-version-check "setuptools>=77.0" wheel
+"$BUILD_VENV/bin/python3" -m pip install --quiet --no-input --disable-pip-version-check "setuptools>=77.0,<81" "wheel>=0.45,<1"
 "$BUILD_VENV/bin/python3" -m pip wheel --quiet --no-deps --no-build-isolation \
     -w "$WHEEL_DIR" "$SRC_STAGE"
 
@@ -175,28 +188,30 @@ if ! "$ENGINE_PY" -m pip check; then
 fi
 
 # Verify pystray / PIL did NOT enter the bundle
-if "$ENGINE_PY" -I -c "import importlib.util, sys; sys.exit(0 if (importlib.util.find_spec('pystray') or importlib.util.find_spec('PIL')) else 1)"; then
+if "$ENGINE_PY" -I -B -c "import importlib.util, sys; sys.exit(0 if (importlib.util.find_spec('pystray') or importlib.util.find_spec('PIL')) else 1)"; then
     echo "ERROR: pystray or Pillow leaked into the engine bundle!" >&2
     exit 1
 fi
 
 # 5. Immutable & relocatable runtime
-echo "==> Hardening runtime (compileall, relative trampoline, strip tests/harvey)..."
+echo "==> Hardening runtime (compileall, relative -I -B -u trampoline, strip tests/harvey)..."
 SITE_PACKAGES="$ENGINE_ROOT/lib/python3.12/site-packages"
 rm -rf "$SITE_PACKAGES/harvey" "$ENGINE_ROOT/bin/harvey" "$ENGINE_ROOT/share/doc"
 find "$SITE_PACKAGES" -type d \( -name "tests" -o -name "test" \) -path "*/sellbird/*" -prune -exec rm -rf {} +
 
-# Replace bin/sellbird with a relocatable POSIX sh trampoline using -I (isolated mode)
+# Replace bin/sellbird with a relocatable POSIX sh trampoline:
+# -I isolates sys.path/PYTHON* env; -B disables .pyc writes (required because -I ignores PYTHONDONTWRITEBYTECODE);
+# -u keeps stdout/stderr unbuffered (required because -I ignores PYTHONUNBUFFERED).
 cat > "$ENGINE_ROOT/bin/sellbird" <<'EOF'
 #!/bin/sh
 set -e
 DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-exec "$DIR/python3" -I -m sellbird "$@"
+exec "$DIR/python3" -I -B -u -m sellbird "$@"
 EOF
 chmod 0755 "$ENGINE_ROOT/bin/sellbird"
 
 # Scan sellbird source for runtime calls to bare console script names ("sellbird") instead of sys.executable -m
-"$ENGINE_PY" -I - "$SITE_PACKAGES/sellbird" <<'PYEOF'
+"$ENGINE_PY" -I -B - "$SITE_PACKAGES/sellbird" <<'PYEOF'
 import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
 bad = []
@@ -214,7 +229,7 @@ PYEOF
 "$ENGINE_PY" -m compileall -q "$ENGINE_ROOT/lib/python3.12"
 
 # Read exact version metadata from the bundled engine itself
-VERSION_JSON="$(env -i PATH=/usr/bin:/bin HOME="$WORK_DIR/fakehome" SELLBIRD_HOME="$WORK_DIR/ver_ws" PYTHONDONTWRITEBYTECODE=1 \
+VERSION_JSON="$(env -i PATH=/usr/bin:/bin HOME="$WORK_DIR/fakehome" SELLBIRD_HOME="$WORK_DIR/ver_ws" \
     "$ENGINE_ROOT/bin/sellbird" workspace version --json)"
 echo "    Engine workspace version: $VERSION_JSON"
 CONTRACT_VERSION="$(python3 -c "import json, sys; print(json.loads(sys.argv[1])['contract_version'])" "$VERSION_JSON")"
@@ -233,20 +248,23 @@ if [[ -d "$CACHED_SHELL" ]]; then
     cp -a "$CACHED_SHELL" "$ADDON_ROOT/browsers/"
 else
     PLAYWRIGHT_BROWSERS_PATH="$ADDON_ROOT/browsers" \
-        "$ENGINE_PY" -I -m playwright install chromium-headless-shell
+        "$ENGINE_PY" -I -B -m playwright install chromium-headless-shell
     # Playwright bundles ffmpeg alongside chromium on some releases; strip it so the add-on ships zero ffmpeg binaries.
     rm -rf "$ADDON_ROOT/browsers"/ffmpeg*
     mkdir -p "$CACHE_DIR/browsers"
-    cp -a "$ADDON_ROOT/browsers/chromium_headless_shell-${CHROMIUM_REV}" "$CACHED_SHELL"
+    TMP_CACHE="${CACHED_SHELL}.tmp.$$"
+    rm -rf "$TMP_CACHE"
+    cp -a "$ADDON_ROOT/browsers/chromium_headless_shell-${CHROMIUM_REV}" "$TMP_CACHE"
+    mv "$TMP_CACHE" "$CACHED_SHELL"
 fi
 
 if [[ ! -d "$ADDON_ROOT/browsers/chromium_headless_shell-${CHROMIUM_REV}" ]]; then
     echo "ERROR: Expected $ADDON_ROOT/browsers/chromium_headless_shell-${CHROMIUM_REV} after install." >&2
     exit 1
 fi
-# Ensure ffmpeg is absent from the add-on bundle
-if find "$ADDON_ROOT/browsers" -maxdepth 1 -name "ffmpeg*" | grep -q .; then
-    echo "ERROR: Unexpected ffmpeg directory found in LinkedIn add-on." >&2
+# Ensure ffmpeg is absent anywhere inside the add-on bundle
+if find "$ADDON_ROOT/browsers" -iname "*ffmpeg*" | grep -q .; then
+    echo "ERROR: Unexpected ffmpeg artifact found in LinkedIn add-on." >&2
     exit 1
 fi
 
@@ -276,23 +294,22 @@ echo "==> Verifying Mach-O code signatures..."
 verify_macho_signatures "$ENGINE_ROOT" "engine"
 verify_macho_signatures "$ADDON_ROOT" "linkedin-addon"
 
-# 8. Legal files (LICENSE, NOTICE, THIRD_PARTY_NOTICES.txt per component)
-echo "==> Generating LICENSE, NOTICE, and THIRD_PARTY_NOTICES..."
+# 8. Legal files (engine gets LICENSE, NOTICE, full THIRD_PARTY_NOTICES.txt; Chromium-only add-on gets THIRD_PARTY_NOTICES.txt)
+echo "==> Generating LICENSE, NOTICE, and complete THIRD_PARTY_NOTICES..."
 cp "$SRC_STAGE/LICENSE" "$ENGINE_ROOT/LICENSE"
 cp "$SRC_STAGE/NOTICE" "$ENGINE_ROOT/NOTICE"
-cp "$SRC_STAGE/LICENSE" "$ADDON_ROOT/LICENSE"
-cp "$SRC_STAGE/NOTICE" "$ADDON_ROOT/NOTICE"
 
-"$ENGINE_PY" -I - "$SITE_PACKAGES" "$ENGINE_ROOT/THIRD_PARTY_NOTICES.txt" "$PBS_FILENAME" <<'PYEOF'
+"$ENGINE_PY" -I -B - "$SITE_PACKAGES" "$ENGINE_ROOT/THIRD_PARTY_NOTICES.txt" "$PBS_FILENAME" "$BUNDLE_LABEL" <<'PYEOF'
 import importlib.metadata as md
 import pathlib, sys
 
 site = pathlib.Path(sys.argv[1])
 out_path = pathlib.Path(sys.argv[2])
 pbs_name = sys.argv[3]
+label = sys.argv[4]
 
 sections = [
-    "THIRD-PARTY SOFTWARE NOTICES — RAINMAKER ENGINE BUNDLE\n"
+    f"THIRD-PARTY SOFTWARE NOTICES — {label} ENGINE BUNDLE\n"
     "======================================================\n\n"
     "This bundle contains the Sellbird outreach engine (AGPL-3.0-only; see LICENSE and NOTICE)\n"
     "packaged with a standalone CPython runtime and pinned third-party Python dependencies.\n\n"
@@ -324,28 +341,29 @@ for dist in dists:
                 home = url.split(",", 1)[1].strip()
                 break
     sections.append(f"\n---\nPackage: {name} {version}\nLicense: {lic_line}\nURL: {home}\n")
-    # Include bundled license file text where present in dist-info
+    # Include complete bundled license/notice file text (never truncate Apache-2.0 or copyleft notices)
     dist_path = getattr(dist, "_path", None)
     if dist_path and pathlib.Path(dist_path).is_dir():
         for lf in sorted(pathlib.Path(dist_path).rglob("*")):
             if lf.is_file() and any(tok in lf.name.upper() for tok in ("LICENSE", "COPYING", "NOTICE")):
                 text = lf.read_text(encoding="utf-8", errors="replace").strip()
                 if text:
-                    sections.append(f"\n[{lf.name}]\n{text[:8000]}\n")
+                    sections.append(f"\n[{lf.name}]\n{text}\n")
 
 out_path.write_text("\n".join(sections), encoding="utf-8")
-print(f"    Wrote engine THIRD_PARTY_NOTICES.txt ({len(dists)} packages)")
+print(f"    Wrote engine THIRD_PARTY_NOTICES.txt ({len(dists)} packages, {out_path.stat().st_size} bytes)")
 PYEOF
 
-python3 - "$ADDON_ROOT/browsers" "$ADDON_ROOT/THIRD_PARTY_NOTICES.txt" "$CHROMIUM_REV" <<'PYEOF'
+python3 - "$ADDON_ROOT/browsers" "$ADDON_ROOT/THIRD_PARTY_NOTICES.txt" "$CHROMIUM_REV" "$BUNDLE_LABEL" <<'PYEOF'
 import pathlib, sys
 
 browsers = pathlib.Path(sys.argv[1])
 out_path = pathlib.Path(sys.argv[2])
 rev = sys.argv[3]
+label = sys.argv[4]
 
 lines = [
-    "THIRD-PARTY SOFTWARE NOTICES — RAINMAKER LINKEDIN BROWSER ADD-ON\n"
+    f"THIRD-PARTY SOFTWARE NOTICES — {label} LINKEDIN BROWSER ADD-ON\n"
     "================================================================\n\n"
     f"Contains Playwright Chromium Headless Shell (revision {rev}).\n"
     "Chromium is licensed under a BSD-style license and includes open-source third-party\n"
@@ -371,23 +389,7 @@ out_path.write_text("".join(lines), encoding="utf-8")
 print(f"    Wrote add-on THIRD_PARTY_NOTICES.txt ({len(found_files)} upstream notice files indexed)")
 PYEOF
 
-# 9. Full CPython 3.12 test suite against the bundled runtime (before smoke immutability check)
-if [[ "$SKIP_TESTS" -eq 0 ]]; then
-    echo "==> Running full Sellbird pytest suite against bundled CPython 3.12 + locked wheels..."
-    TEST_VENV="$WORK_DIR/test_venv"
-    "$ENGINE_PY" -m venv --system-site-packages "$TEST_VENV"
-    "$TEST_VENV/bin/python3" -m pip install --quiet --no-input --disable-pip-version-check "pytest>=8.0,<9" "pytest-asyncio>=0.23,<1"
-    (
-        cd "$SRC_STAGE"
-        PYTHONDONTWRITEBYTECODE=1 "$TEST_VENV/bin/pytest" -q
-    )
-    echo "    Bundled CPython 3.12 full test suite: PASSED"
-else
-    echo "    WARNING: --skip-tests set; skipping full CPython 3.12 pytest suite."
-fi
-
-# 10. Smoke tests from /tmp with strict allowlisted env
-echo "==> Running /tmp smoke tests (immutability + pure-JSON CLI + LinkedIn guard + headless-shell launch)..."
+# Snapshot engine runtime BEFORE both pytest and /tmp smoke tests to guarantee immutability
 tree_digest() {
     python3 - "$1" <<'PYEOF'
 import hashlib, os, pathlib, sys
@@ -406,6 +408,47 @@ PYEOF
 }
 
 BEFORE_DIGEST="$(tree_digest "$ENGINE_ROOT")"
+
+# 9. Full CPython 3.12 test suite against the INSTALLED wheel (never shadowing with raw source tree)
+if [[ "$SKIP_TESTS" -eq 0 ]]; then
+    echo "==> Running full Sellbird pytest suite against installed CPython 3.12 wheel..."
+    TEST_VENV="$WORK_DIR/test_venv"
+    TEST_RUN="$WORK_DIR/test_run"
+    mkdir -p "$TEST_RUN"
+    cp -a "$SRC_STAGE/tests" "$TEST_RUN/tests"
+    cp "$SRC_STAGE/pyproject.toml" "$TEST_RUN/pyproject.toml"
+    # Some unit tests inspect repo-root files relative to Path(__file__).parent.parent;
+    # keep non-package assets without placing sellbird/ on sys.path.
+    for asset in LICENSE NOTICE README.md sellbird.yaml .env.example; do
+        [[ -f "$SRC_STAGE/$asset" ]] && cp "$SRC_STAGE/$asset" "$TEST_RUN/$asset"
+    done
+    for asset_dir in prompts skills; do
+        [[ -d "$SRC_STAGE/$asset_dir" ]] && cp -a "$SRC_STAGE/$asset_dir" "$TEST_RUN/$asset_dir"
+    done
+
+    "$ENGINE_PY" -m venv --system-site-packages "$TEST_VENV"
+    "$TEST_VENV/bin/python3" -m pip install --quiet --no-input --disable-pip-version-check "pytest>=8.0,<9" "pytest-asyncio>=0.23,<1"
+
+    # Confirm `import sellbird` loads from the installed bundle wheel, NOT raw source
+    "$TEST_VENV/bin/python3" -B - "$SITE_PACKAGES" <<'PYEOF'
+import os, sys, sellbird
+site = os.path.realpath(sys.argv[1])
+actual = os.path.realpath(sellbird.__file__)
+assert actual.startswith(site), f"sellbird imported from {actual}, expected under {site}"
+print(f"    Verified wheel import path: {actual}")
+PYEOF
+
+    (
+        cd "$TEST_RUN"
+        PYTHONDONTWRITEBYTECODE=1 "$TEST_VENV/bin/pytest" -q -p no:cacheprovider
+    )
+    echo "    Bundled CPython 3.12 full test suite: PASSED"
+else
+    echo "    WARNING: --skip-tests set; skipping full CPython 3.12 pytest suite."
+fi
+
+# 10. Smoke tests from /tmp with strict allowlisted env
+echo "==> Running /tmp smoke tests (immutability + pure-JSON CLI + LinkedIn guard + headless-shell launch)..."
 SMOKE_HOME="$WORK_DIR/smoke_home"
 SMOKE_WS="$WORK_DIR/smoke_ws"
 mkdir -p "$SMOKE_HOME" "$SMOKE_WS"
@@ -417,8 +460,8 @@ run_smoke_cli() {
             PATH=/usr/bin:/bin \
             HOME="$SMOKE_HOME" \
             SELLBIRD_HOME="$SMOKE_WS" \
-            SELLBIRD_APP_NAME="Rainmaker" \
-            PYTHONDONTWRITEBYTECODE=1 \
+            SELLBIRD_APP_NAME="$SMOKE_APP_NAME" \
+            SELLBIRD_DISABLE_SYSTEM_BROWSERS=1 \
             "$ENGINE_ROOT/bin/sellbird" "$@"
     )
 }
@@ -436,16 +479,17 @@ python3 -c "import json, sys; d = json.loads(sys.argv[1]); assert d['agent_token
 DEMO_OUT="$(run_smoke_cli workspace reset-demo --json)"
 python3 -c "import json, sys; d = json.loads(sys.argv[1]); assert d['ok'] is True" "$DEMO_OUT"
 
-# Engine alone: LinkedIn start MUST raise LinkedInBrowserUnavailable cleanly
+# Engine alone (with SELLBIRD_DISABLE_SYSTEM_BROWSERS=1): LinkedIn start MUST raise LinkedInBrowserUnavailable cleanly
 (
     cd /tmp
     env -i \
         PATH=/usr/bin:/bin \
         HOME="$SMOKE_HOME" \
         SELLBIRD_HOME="$SMOKE_WS" \
-        PYTHONDONTWRITEBYTECODE=1 \
-        "$ENGINE_ROOT/bin/python3" -I -c "
-import asyncio
+        SELLBIRD_DISABLE_SYSTEM_BROWSERS=1 \
+        "$ENGINE_ROOT/bin/python3" -I -B -c "
+import asyncio, sys
+assert sys.dont_write_bytecode is True
 from sellbird.integrations.linkedin import LinkedInAutomation, LinkedInBrowserUnavailable
 try:
     asyncio.run(LinkedInAutomation('u@example.com', 'p').start())
@@ -456,13 +500,6 @@ except LinkedInBrowserUnavailable as e:
 "
 )
 
-AFTER_DIGEST="$(tree_digest "$ENGINE_ROOT")"
-if [[ "$BEFORE_DIGEST" != "$AFTER_DIGEST" ]]; then
-    echo "ERROR: Engine runtime tree mutated during smoke test!" >&2
-    exit 1
-fi
-echo "    Engine runtime immutability check: OK"
-
 # Engine + LinkedIn add-on: verify revision resolution + actual headless-shell launch & close
 (
     cd /tmp
@@ -470,9 +507,9 @@ echo "    Engine runtime immutability check: OK"
         PATH=/usr/bin:/bin \
         HOME="$SMOKE_HOME" \
         SELLBIRD_HOME="$SMOKE_WS" \
+        SELLBIRD_DISABLE_SYSTEM_BROWSERS=1 \
         PLAYWRIGHT_BROWSERS_PATH="$ADDON_ROOT/browsers" \
-        PYTHONDONTWRITEBYTECODE=1 \
-        "$ENGINE_ROOT/bin/python3" -I -c "
+        "$ENGINE_ROOT/bin/python3" -I -B -c "
 import asyncio
 from playwright.async_api import async_playwright
 from sellbird.integrations.linkedin import find_chromium_headless_shell
@@ -490,9 +527,16 @@ print('    Engine + LinkedIn add-on launch check: OK (' + str(exe) + ')')
 "
 )
 
-# 10. Package tarballs, manifest.json, and Ed25519 signature
-ENGINE_TARBALL_NAME="rainmaker-engine-${ENGINE_VERSION}-macos-arm64.tar.gz"
-ADDON_TARBALL_NAME="rainmaker-linkedin-${CHROMIUM_REV}-macos-arm64.tar.gz"
+AFTER_DIGEST="$(tree_digest "$ENGINE_ROOT")"
+if [[ "$BEFORE_DIGEST" != "$AFTER_DIGEST" ]]; then
+    echo "ERROR: Engine runtime tree mutated during pytest or smoke test!" >&2
+    exit 1
+fi
+echo "    Engine runtime immutability check: OK"
+
+# 11. Package tarballs, manifest.json, and Ed25519 signature
+ENGINE_TARBALL_NAME="${ARTIFACT_PREFIX}-engine-${ENGINE_VERSION}-macos-arm64.tar.gz"
+ADDON_TARBALL_NAME="${ARTIFACT_PREFIX}-linkedin-${CHROMIUM_REV}-macos-arm64.tar.gz"
 ENGINE_NOTICES_NAME="THIRD_PARTY_NOTICES-engine-${ENGINE_VERSION}.txt"
 ADDON_NOTICES_NAME="THIRD_PARTY_NOTICES-linkedin-${CHROMIUM_REV}.txt"
 

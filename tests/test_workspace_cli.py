@@ -253,26 +253,55 @@ def test_brand_rendering_defaults_and_custom_app_name(monkeypatch):
     assert '<span class="logo" role="img" aria-label="Sellbird"></span>' in default_html
 
     # Custom host display name replaces header wordmark, titles, and visible prose cleanly
-    monkeypatch.setenv("SELLBIRD_APP_NAME", "Rainmaker")
-    assert brand.app_name() == "Rainmaker"
+    monkeypatch.setenv("SELLBIRD_APP_NAME", "AcmeOutreach")
+    assert brand.app_name() == "AcmeOutreach"
     assert brand.is_custom_brand() is True
     branded_html = brand.render_branded_html(raw_html)
-    assert '<meta name="app-display-name" content="Rainmaker">' in branded_html
-    assert "<title>Rainmaker</title>" in branded_html
-    assert '<span class="logo-text">Rainmaker</span>' in branded_html
-    assert 'aria-label="Rainmaker, Today"' in branded_html
-    assert "'rainmaker-never-email.csv'" in branded_html
-    assert "What is Rainmaker?" in branded_html
-    assert "Everything Rainmaker does" in branded_html
+    assert '<meta name="app-display-name" content="AcmeOutreach">' in branded_html
+    assert "<title>AcmeOutreach</title>" in branded_html
+    assert '<span class="logo-text">AcmeOutreach</span>' in branded_html
+    assert 'aria-label="AcmeOutreach, Today"' in branded_html
+    assert "'acmeoutreach-never-email.csv'" in branded_html
+    assert "What is AcmeOutreach?" in branded_html
+    assert "Everything AcmeOutreach does" in branded_html
     assert "@sellbirdagent" not in branded_html
-    # Honest AGPL-3.0 engine attribution stays intact in About
+    # Honest AGPL-3.0 engine attribution and source link stay intact in About
     assert "powered by the Sellbird open-source outreach engine (AGPL-3.0)" in branded_html
+    assert "https://github.com/neilbalthaser/sellbird" in branded_html
 
-    # Escapes HTML special characters safely
-    monkeypatch.setenv("SELLBIRD_APP_NAME", 'Rain<maker>&"1"\n')
+    # Escapes HTML special characters and backslashes safely (no regex backreference crash)
+    monkeypatch.setenv("SELLBIRD_APP_NAME", 'Acme\\1<Outreach>&"1"\\g<0>\n')
     escaped_html = brand.render_branded_html(raw_html)
-    assert 'content="Rain&lt;maker&gt;&amp;&quot;1&quot;"' in escaped_html
-    assert '<span class="logo-text">Rain&lt;maker&gt;&amp;&quot;1&quot;</span>' in escaped_html
+    assert 'content="Acme\\1&lt;Outreach&gt;&amp;&quot;1&quot;\\g&lt;0&gt;"' in escaped_html
+    assert '<span class="logo-text">Acme\\1&lt;Outreach&gt;&amp;&quot;1&quot;\\g&lt;0&gt;</span>' in escaped_html
+
+
+def test_app_js_escapes_hostile_app_name_in_html_builders():
+    import re
+    import shutil
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    source = (Path(__file__).resolve().parent.parent / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
+    funcs = [
+        re.search(rf"^function {name}\(.*?^}}\n", source, re.S | re.M).group(0)
+        for name in ("escHtml", "appNameHtml", "sendingModeBanner", "sendingModeCard")
+    ]
+    script = (
+        'const document = { querySelector: () => ({ content: "<img src=x onerror=alert(1)>&" }) };\n'
+        'const icon = () => "";\n'
+        + re.search(r"^function appName\(.*?^}\n", source, re.S | re.M).group(0)
+        + "\n".join(funcs)
+        + '\nlet _modeBusy = false, _autopilotArmed = false;'
+        + '\nconst mode = {mode: "approval", provider: "gmail", file: "sellbird.local.yaml", your_domains: [], booking_page: "", held: 0};'
+        + '\nconst out = sendingModeBanner(mode) + sendingModeCard(mode);'
+        + '\nif (out.includes("<img")) throw new Error("Unescaped HTML in output: " + out);'
+        + '\nif (!out.includes("&lt;img src=x onerror=alert(1)&gt;&amp;")) throw new Error("Expected escaped app name");'
+        + '\nprocess.stdout.write("XSS-ESCAPED-OK");'
+    )
+    res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True, timeout=30)
+    assert res.stdout == "XSS-ESCAPED-OK"
 
 
 def test_workspace_version_cli_returns_pure_json(tmp_path):
@@ -317,14 +346,25 @@ def test_linkedin_browser_unavailable_when_missing_or_mismatched(tmp_path, monke
     rev = li.expected_chromium_headless_shell_revision()
     assert rev.isdigit()
 
-    # Unset PLAYWRIGHT_BROWSERS_PATH -> unavailable
+    # With SELLBIRD_DISABLE_SYSTEM_BROWSERS=1 and unset PLAYWRIGHT_BROWSERS_PATH -> unavailable
     monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    monkeypatch.setenv("SELLBIRD_DISABLE_SYSTEM_BROWSERS", "1")
     assert li.linkedin_browser_available() is False
     with pytest.raises(li.LinkedInBrowserUnavailable) as exc_info:
         asyncio.run(li.LinkedInAutomation("a@example.com", "secret").start())
     assert exc_info.value.code == "linkedin_browser_unavailable"
 
-    # Mismatched revision -> unavailable
+    # Standalone fallback (SELLBIRD_DISABLE_SYSTEM_BROWSERS unset) checks default OS cache
+    monkeypatch.delenv("SELLBIRD_DISABLE_SYSTEM_BROWSERS", raising=False)
+    fake_cache = tmp_path / "default-cache"
+    default_exe = fake_cache / f"chromium_headless_shell-{rev}" / "chrome-headless-shell"
+    default_exe.parent.mkdir(parents=True)
+    default_exe.write_text("#!/bin/sh\nexit 0\n")
+    default_exe.chmod(0o755)
+    monkeypatch.setattr(li, "_default_playwright_cache_dir", lambda: fake_cache)
+    assert li.linkedin_browser_available() is True
+
+    # Mismatched explicit PLAYWRIGHT_BROWSERS_PATH -> unavailable even when default cache has a browser
     wrong_dir = tmp_path / "browsers"
     wrong_exe = wrong_dir / "chromium_headless_shell-999999" / "chrome-headless-shell"
     wrong_exe.parent.mkdir(parents=True)
@@ -333,7 +373,8 @@ def test_linkedin_browser_unavailable_when_missing_or_mismatched(tmp_path, monke
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(wrong_dir))
     assert li.linkedin_browser_available() is False
 
-    # Matching revision -> available
+    # Matching explicit PLAYWRIGHT_BROWSERS_PATH -> available even with SELLBIRD_DISABLE_SYSTEM_BROWSERS=1
+    monkeypatch.setenv("SELLBIRD_DISABLE_SYSTEM_BROWSERS", "1")
     good_exe = wrong_dir / f"chromium_headless_shell-{rev}" / "chrome-headless-shell-mac-arm64" / "chrome-headless-shell"
     good_exe.parent.mkdir(parents=True)
     good_exe.write_text("#!/bin/sh\nexit 0\n")
@@ -349,9 +390,36 @@ def test_scout_skips_linkedin_cleanly_when_browser_unavailable(monkeypatch, capl
     from sellbird.agents.scout import Scout
 
     monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    monkeypatch.setenv("SELLBIRD_DISABLE_SYSTEM_BROWSERS", "1")
     scout = Scout.__new__(Scout)
     scout.env = SimpleNamespace(linkedin_email="user@example.com", linkedin_password="pw")
     with caplog.at_level(logging.WARNING, logger="sellbird.scout"):
         count = asyncio.run(scout._prospect_via_linkedin())
     assert count == 0
     assert any("Skipping LinkedIn prospecting" in r.message for r in caplog.records)
+
+
+def test_dashboard_exposes_linkedin_browser_unavailable(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import sellbird.dashboard as dash
+
+    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    monkeypatch.setenv("SELLBIRD_DISABLE_SYSTEM_BROWSERS", "1")
+    monkeypatch.setattr(dash, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(dash, "DB_PATH", tmp_path / "dash.db")
+    dash.token_store.configure(tmp_path / "data" / "dashboard-token")
+    token = dash.token_store.get()
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(dash.app, base_url="http://127.0.0.1:5555") as client:
+        creds = client.get("/api/settings", headers=headers)
+        assert creds.status_code == 200
+        cdata = creds.json()
+        assert cdata["linkedin_browser_available"] is False
+        assert cdata["linkedin_browser_error_code"] == "linkedin_browser_unavailable"
+
+        setup = client.get("/api/setup-status", headers=headers)
+        assert setup.status_code == 200
+        li_check = next(c for c in setup.json()["checks"] if c["id"] == "linkedin")
+        assert li_check["browser_available"] is False
+        assert li_check["error_code"] == "linkedin_browser_unavailable"

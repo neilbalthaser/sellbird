@@ -2,8 +2,11 @@ Sellbird (formerly Harvey)
 Copyright (C) 2026 Voyage Studios LLC, doing business as Sellbird, and the Sellbird contributors
 
 Modifications Copyright (C) 2026 HelloPartner.ai (Neil Balthaser)
-Modified on 2026-12-15: Added local loopback OpenAI-compatible inference and mail
-providers, isolated workspace CLI subcommands, and embedded host-pane handoff support.
+Modified on 2026-12-18: Added local loopback OpenAI-compatible inference and mail
+providers, isolated workspace CLI subcommands (`init`, `credentials`, `reset-demo`,
+`version`), generic `SELLBIRD_APP_NAME` display branding, optional `[tray]` extra,
+LinkedIn missing-browser guard, embedded host-pane handoff (`hostPrompt`), and
+reproducible macOS arm64 bundle packaging scripts.
 This modified version remains licensed under the GNU Affero General Public License,
 version 3 only (AGPL-3.0-only). Corresponding Source is available at:
 https://github.com/neilbalthaser/sellbird

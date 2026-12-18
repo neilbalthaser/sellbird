@@ -96,6 +96,20 @@ def _dir_has_browser_executable(directory: Path) -> Optional[Path]:
     return None
 
 
+def _default_playwright_cache_dir() -> Path:
+    """Return Playwright's default per-user browser cache directory for the current OS."""
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            return Path(local) / "ms-playwright"
+    elif os.uname().sysname == "Darwin":
+        return Path.home() / "Library" / "Caches" / "ms-playwright"
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    if xdg:
+        return Path(xdg) / "ms-playwright"
+    return Path.home() / ".cache" / "ms-playwright"
+
+
 def find_chromium_headless_shell(
     browsers_path: Optional[str | Path] = None,
     *,
@@ -103,14 +117,26 @@ def find_chromium_headless_shell(
 ) -> Optional[Path]:
     """Locate a matching Playwright Chromium (headless-shell or full) binary.
 
-    Requires ``PLAYWRIGHT_BROWSERS_PATH`` (or explicit ``browsers_path``) to be set
-    and to contain an executable matching the installed Playwright revision.
+    When ``PLAYWRIGHT_BROWSERS_PATH`` (or explicit ``browsers_path``) is set, searches
+    strictly inside that directory. When unset, returns ``None`` if
+    ``SELLBIRD_DISABLE_SYSTEM_BROWSERS=1`` (used by embedded hosts that manage an
+    opt-in browser add-on), or falls back to Playwright's default OS cache for
+    standalone installs.
     """
-    raw_path = browsers_path if browsers_path is not None else os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")
-    raw_str = str(raw_path).strip()
-    if not raw_str:
-        return None
-    base = Path(raw_str)
+    if browsers_path is not None:
+        raw_str = str(browsers_path).strip()
+        if not raw_str:
+            return None
+        base = Path(raw_str)
+    else:
+        env_path = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
+        if env_path:
+            base = Path(env_path)
+        elif os.environ.get("SELLBIRD_DISABLE_SYSTEM_BROWSERS", "").strip() == "1":
+            return None
+        else:
+            base = _default_playwright_cache_dir()
+
     if not base.is_dir():
         return None
 

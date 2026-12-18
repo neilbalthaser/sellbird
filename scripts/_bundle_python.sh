@@ -12,13 +12,23 @@ ensure_pinned_python_tarball() {
     local tarball="$cache_dir/$PBS_FILENAME"
     if [[ ! -f "$tarball" ]]; then
         echo "==> Downloading pinned python-build-standalone ($PBS_FILENAME)..." >&2
-        curl -fsSL "$PBS_URL" -o "${tarball}.tmp"
-        mv "${tarball}.tmp" "$tarball"
+        local tmp_file="${tarball}.tmp.$$"
+        curl -fsSL "$PBS_URL" -o "$tmp_file"
+        local tmp_sha
+        tmp_sha="$(shasum -a 256 "$tmp_file" | awk '{print $1}')"
+        if [[ "$tmp_sha" != "$PBS_SHA256" ]]; then
+            rm -f "$tmp_file"
+            echo "ERROR: Downloaded python-build-standalone SHA-256 mismatch!" >&2
+            echo "       Expected: $PBS_SHA256" >&2
+            echo "       Actual:   $tmp_sha" >&2
+            exit 1
+        fi
+        mv "$tmp_file" "$tarball"
     fi
     local actual_sha
     actual_sha="$(shasum -a 256 "$tarball" | awk '{print $1}')"
     if [[ "$actual_sha" != "$PBS_SHA256" ]]; then
-        echo "ERROR: python-build-standalone SHA-256 mismatch!" >&2
+        echo "ERROR: Cached python-build-standalone SHA-256 mismatch at $tarball!" >&2
         echo "       Expected: $PBS_SHA256" >&2
         echo "       Actual:   $actual_sha" >&2
         exit 1

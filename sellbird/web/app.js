@@ -451,7 +451,7 @@ function actionText(a) {
     case 'meeting_booked': return 'Meeting booked' + (d.cancelled ? ' · ' + n(d.cancelled, 'queued email', 'queued emails') + ' cancelled' : '');
     case 'agent_connect': {
       const name = own({'claude': 'Claude Code', 'claude-desktop': 'Claude desktop', 'codex': 'Codex'}, d.agent) || 'an agent';
-      return d.action === 'remove' ? 'You took ' + appName() + ' out of ' + name : 'You connected ' + appName() + ' to ' + name;
+      return d.action === 'remove' ? 'You took ' + appNameHtml() + ' out of ' + name : 'You connected ' + appNameHtml() + ' to ' + name;
     }
     case 'pane_link_made': return 'Opened the dashboard in its browser pane';
     case 'agent_access_off': return 'You cut your agent off';
@@ -459,7 +459,7 @@ function actionText(a) {
     case 'panes_signed_out': return 'You signed your agent\'s browser panes out';
     case 'conversation_status':
       return d.to === 'closed' ? 'You closed a conversation'
-        : d.from === 'needs_human' ? 'You handed a conversation back to ' + appName() : 'You reopened a conversation';
+        : d.from === 'needs_human' ? 'You handed a conversation back to ' + appNameHtml() : 'You reopened a conversation';
   }
   const text = escHtml(String(a.action_type || '').replace(/_/g, ' '));
   return a.agent === 'main' ? 'Heartbeat: ' + text : text;
@@ -819,7 +819,7 @@ async function loadToday() {
   if (data.error) {
     // A failed check must never read as "Nothing needs you".
     el.innerHTML = emptyState(icon('alert'), 'Couldn\'t check what needs you',
-      'The dashboard hit an error reading ' + appName() + '\'s data: ' + escHtml(data.error));
+      'The dashboard hit an error reading ' + appNameHtml() + '\'s data: ' + escHtml(data.error));
     return;
   }
 
@@ -1099,6 +1099,7 @@ async function loadRuns() {
 async function loadRenameNotice() {
   const el = document.getElementById('today-renamed');
   if (!el) return;
+  if (isCustomBrand()) { el.innerHTML = ''; return; }
   const data = await api('/api/rename-notice');
   if (!data || !data.show) { el.innerHTML = ''; return; }
   el.innerHTML =
@@ -2041,7 +2042,7 @@ async function loadSellbirdStatus() {
     if (data.started_at) info += ' &middot; started ' + escHtml(formatDate(data.started_at));
     meta.innerHTML = info;
   } else {
-    meta.innerHTML = appName() + ' wakes every few minutes, does what needs doing, and sleeps.';
+    meta.innerHTML = appNameHtml() + ' wakes every few minutes, does what needs doing, and sleeps.';
   }
 
   document.getElementById('btn-start').style.display = running ? 'none' : '';
@@ -2215,7 +2216,7 @@ async function loadUsage() {
   const anyRows = (data.by_agent || []).length || (data.by_task || []).length;
   if (!anyRows) {
     tablesEl.innerHTML = emptyState(icon('usage'), 'No usage recorded yet',
-      'Once ' + appName() + ' starts making model calls (Claude or Codex), every one is logged here with exact calls and tokens by provider, agent and task.');
+      'Once ' + appNameHtml() + ' starts making model calls (Claude or Codex), every one is logged here with exact calls and tokens by provider, agent and task.');
   } else {
     const providers = data.by_provider || [];
     const showProviders = providers.length > 1 || (providers.length === 1 && providers[0].provider !== 'claude');
@@ -2299,8 +2300,8 @@ async function loadOutbox() {
   desk.innerHTML = pending.length ? renderDesk(pending) :
     '<div class="card">' + emptyState(icon('check'), 'Nothing to review',
       _sendingMode && _sendingMode.mode === 'autopilot'
-        ? 'Autopilot is on, so ' + appName() + ' sends on its own. Anything it holds for you shows up here.'
-        : 'Every draft ' + appName() + ' writes lands here first. Approve one and it sends on schedule.') +
+        ? 'Autopilot is on, so ' + appNameHtml() + ' sends on its own. Anything it holds for you shows up here.'
+        : 'Every draft ' + appNameHtml() + ' writes lands here first. Approve one and it sends on schedule.') +
     '</div>';
 
   // Each group is a panel: a title, its count, one action.
@@ -2401,7 +2402,7 @@ function sendingModeBanner(m) {
   return '<div class="banner mode-banner">' + icon('check') + '<div><b>Approval mode</b>' +
     '<p>' + (instantly
       ? 'Instantly can’t hold single emails, so campaigns aren’t sent to Instantly until you turn on autopilot.'
-      : 'Every email ' + appName() + ' writes waits here until you approve it.') +
+      : 'Every email ' + appNameHtml() + ' writes waits here until you approve it.') +
     ' <a href="#" onclick="goTab(\'settings\');return false">About autopilot</a></p></div></div>';
 }
 
@@ -2416,7 +2417,7 @@ function sendingModeCard(m) {
       (instantly ? ' On Instantly, which can’t hold single emails, that means campaigns aren’t deployed.' : '') + '</p>' +
     '<p><b>Autopilot</b>: ' + appNameHtml() + ' sends on its own, on schedule, within your daily limit and quiet hours. ' +
       'Opt-outs, bounces and Pause all sending work the same. It still holds an email for you when it links ' +
-      'to, or gives an address at, a site that isn’t yours, or quotes ' + appName() + '’s own instructions: text from ' +
+      'to, or gives an address at, a site that isn’t yours, or quotes ' + appNameHtml() + '’s own instructions: text from ' +
       'websites and replies can try to steer what it writes. The first reply after you undo an opt-out waits too.</p>' +
     '<p class="muted">Counted as yours: ' + domains + (m.booking_page ? '; your booking page ' + escHtml(m.booking_page) : '') +
       '. Add others under <code>channels.email.link_domains</code> in <code>' + escHtml(m.file) + '</code>, or ' +
@@ -3162,7 +3163,7 @@ function optOutPanel(p) {
   const name = escHtml([p.first_name, p.last_name].filter(Boolean).join(' ') || p.email);
   if (!d) return '<div class="optout-panel muted">Loading…</div>';
   if (d.error) return '<div class="optout-panel muted">Couldn’t load the opt-out record. Try again.</div>';
-  let html = '<div class="optout-panel"><h4>' + (d.opted_out ? 'Why ' + appName() + ' stopped emailing ' : 'Opt-out history for ') +
+  let html = '<div class="optout-panel"><h4>' + (d.opted_out ? 'Why ' + appNameHtml() + ' stopped emailing ' : 'Opt-out history for ') +
     name + '</h4>';
   if (d.recorded) {
     html += '<p>' + escHtml(d.why) + '</p><div class="optout-meta">' +
@@ -3184,7 +3185,7 @@ function optOutPanel(p) {
       escHtml(statusMeta(d.status).label) + ').</span></div>';
   } else if (_optOut.armed) {
     html += '<div class="convo-actions"><span class="muted">' + appNameHtml() + ' will treat them as having replied. Nothing is ' +
-      'sent automatically, emails the opt-out cancelled stay cancelled, and ' + appName() + '’s answer to their next ' +
+      'sent automatically, emails the opt-out cancelled stay cancelled, and ' + appNameHtml() + '’s answer to their next ' +
       'reply waits for your approval, even on autopilot. Only undo it if they didn’t mean to opt out.</span>' +
       '<button class="btn btn-primary btn-sm" onclick="undoOptOut()"' + (_optOut.busy ? ' disabled' : '') +
         '>Confirm undo</button>' +
@@ -3329,7 +3330,7 @@ async function loadCampaigns() {
   _campaigns = data;
   if (!data.length) {
     el.innerHTML = emptyState(icon('campaigns'), 'No campaigns yet',
-      'The Writer agent hasn\'t drafted any sequences. It kicks in automatically once ' + appName() + ' has scored prospects to write for.');
+      'The Writer agent hasn\'t drafted any sequences. It kicks in automatically once ' + appNameHtml() + ' has scored prospects to write for.');
     return;
   }
   const pipe = await api('/api/pipeline');
@@ -3460,7 +3461,7 @@ function convoCard(c) {
     }
     const m = it.msg, sent = m.sender !== 'prospect';  // 'harvey' (the old name) is ours too
     return '<div class="thread-msg ' + (sent ? 'sent' : 'received') + '"><div class="sender">' +
-      (sent ? appName() : escHtml(first)) + ' &middot; ' + relTime(m.timestamp) + '</div>' +
+      (sent ? appNameHtml() : escHtml(first)) + ' &middot; ' + relTime(m.timestamp) + '</div>' +
       escHtml(m.content) + '</div>';
   }).join('');
   const draft = c.draft
@@ -3818,7 +3819,7 @@ function openAddInbox(kind) {
   note += '<div class="modal-section"><h4>Or from your terminal</h4><div class="cmd-copy"><code id="add-cmd"></code>' +
     '<button class="btn btn-secondary btn-sm" onclick="copyAddCommand()">Copy</button></div></div>';
   const disabled = _addKind !== 'smtp' && !can[_addKind];
-  inboxDialog(inboxDialogHead('Add an inbox', 'Connect an inbox you already own. ' + appName() + ' sends from it and reads its replies.') +
+  inboxDialog(inboxDialogHead('Add an inbox', 'Connect an inbox you already own. ' + appNameHtml() + ' sends from it and reads its replies.') +
     '<div class="modal-body"><div class="provider-picks">' + picks + '</div><div style="height:16px"></div>' +
     '<div id="add-status"></div>' + form + note + '</div>' +
     '<div class="modal-foot"><button class="btn btn-ghost" onclick="closeInboxDialog()">Cancel</button>' +
@@ -3896,7 +3897,7 @@ function openAddSalInbox() {
     : '';
 
   inboxDialog(
-    inboxDialogHead('Add a Sal inbox', 'Choose an unmanaged email account from Sal Settings → Mail. ' + appName() + ' manages its daily cap, warmup, and campaign routing.') +
+    inboxDialogHead('Add a Sal inbox', 'Choose an unmanaged email account from Sal Settings → Mail. ' + appNameHtml() + ' manages its daily cap, warmup, and campaign routing.') +
     '<div class="modal-body"><div id="add-status"></div>' + listHtml + whyBox + form + '</div>' +
     '<div class="modal-foot">' +
       '<button class="btn btn-ghost" onclick="closeInboxDialog()">Cancel</button>' +
@@ -4067,7 +4068,7 @@ async function loadActivity() {
   if (!data) { el.innerHTML = offlineState(); return; }
   if (!data.length) {
     el.innerHTML = emptyState(icon('activity'), 'No activity yet',
-      appName() + ' hasn\'t taken any actions. Every prospect found, email written, and reply handled will appear here the moment it happens.');
+      appNameHtml() + ' hasn\'t taken any actions. Every prospect found, email written, and reply handled will appear here the moment it happens.');
     return;
   }
   let html = '<div class="card"><div class="timeline">';
@@ -4484,7 +4485,7 @@ function paintNumBreak() {
   const rows = (camp ? _numbers.by_campaign : _numbers.by_inbox) || [];
   if (!rows.length) {
     el.innerHTML = '<div class="w"><div class="row"><div class="grow"><p class="t">' + (camp ? 'No campaigns yet' : 'No inboxes yet') + '</p>' +
-      '<p class="s">' + (camp ? 'A campaign shows here once ' + appName() + ' writes one.' : 'Add an inbox and what it sends shows here.') + '</p></div>' +
+      '<p class="s">' + (camp ? 'A campaign shows here once ' + appNameHtml() + ' writes one.' : 'Add an inbox and what it sends shows here.') + '</p></div>' +
       (camp ? '' : fixBtn('Open Inboxes', 'inboxes', '', 'btn-secondary')) + '</div></div>';
     return;
   }
@@ -4574,7 +4575,7 @@ async function loadSetup() {
   const chip = _report ? _report.chip : '';
   setAnswer('setup', left ? toneBadge('warn', left + ' left to set up')
       : toneBadge(chip === 'working' || chip === 'connected' ? 'good' : '', chip === 'working' || chip === 'connected' ? 'Connected to ' + agentName() : 'Ready'),
-    appName() + ' thinks with ' + agentWho() + '. ' + (left ? plural(left, 'step is', 'steps are') + ' left before it can send.'
+    appNameHtml() + ' thinks with ' + agentWho() + '. ' + (left ? plural(left, 'step is', 'steps are') + ' left before it can send.'
       : 'Everything below is what it can do for you, and what is on.'), 'Set up');
 }
 
@@ -4627,21 +4628,21 @@ function setupHtml(st, engine, mode, setup) {
   return '<div class="su">' + index + '<div class="secs one su-main">' +
     sec('su-start', 'Get started', rail || '<p class="cal-hint">Couldn\'t read the setup steps.</p>', steps.length ? doneSteps + ' of ' + steps.length + ' done' : '') +
     sec('su-sending', 'Sending', '<div class="w">' +
-      row('inboxes', 'Inboxes', 'The addresses ' + appName() + ' sends from, and how much each has sent today', '', '') +
+      row('inboxes', 'Inboxes', 'The addresses ' + appNameHtml() + ' sends from, and how much each has sent today', '', '') +
       row('records', 'Domains and email records', 'SPF, DKIM, DMARC and MX on each domain you send from, and what to fix', '', '') +
       row('settings', 'Sending mode and keys', 'Approval or autopilot, your email provider, and the keys for checking addresses',
           left ? left + ' to finish' : mode ? (auto ? 'Autopilot' : 'Approval') : '', left || auto ? 'wait' : 'good') +
       row('limits', 'Limits and rules', 'The stop button, daily limits, quiet hours, and anything that sends without you', '', '') +
-      row('neveremail', 'Opt-outs and bounces', 'Everyone ' + appName() + ' will never email again, and why', '', '') + '</div>') +
+      row('neveremail', 'Opt-outs and bounces', 'Everyone ' + appNameHtml() + ' will never email again, and why', '', '') + '</div>') +
     sec('su-finding', 'Finding people', '<div class="w">' +
       row('company', 'Your company', 'What you sell, who you sell to, the offer every first email ends with, your address', '', '') +
       row('signals', 'Signals', 'Your agent suggests what marks a good prospect; you confirm which ones count',
           sig ? (sig.confirmed ? sig.confirmed + ' on' : sig.proposed ? sig.proposed + ' to confirm' : 'None yet') : '',
           sig && sig.confirmed ? 'good' : sig && sig.proposed ? 'wait' : '') +
-      row('discover', 'Find businesses', 'Where ' + appName() + ' looks for companies, what each source costs, and a search you run', '', '') + '</div>') +
+      row('discover', 'Find businesses', 'Where ' + appNameHtml() + ' looks for companies, what each source costs, and a search you run', '', '') + '</div>') +
     sec('su-inbound', 'Inbound', '<div class="w">' +
-      row('leads', 'Leads from your forms', 'Send your form\'s emails to an inbox ' + appName() + ' reads; each one becomes a lead', '', '') +
-      row('mentionsetup', 'Brand mentions', 'What ' + appName() + ' watches for, and where it looks', '', '') +
+      row('leads', 'Leads from your forms', 'Send your form\'s emails to an inbox ' + appNameHtml() + ' reads; each one becomes a lead', '', '') +
+      row('mentionsetup', 'Brand mentions', 'What ' + appNameHtml() + ' watches for, and where it looks', '', '') +
       row('texting', 'Texting and consent', 'Your own Twilio number, who said yes to texts and calls, and who must never be contacted', '', '') + '</div>') +
     sec('su-agent', 'Your agent', '<div class="w">' +
       row('agent', 'Connect and permissions', 'Connect ' + escHtml(agentName()) + ', what it may do, everything it did, and the switch that cuts it off', '', '') + '</div>' +
@@ -4653,7 +4654,7 @@ function setupHtml(st, engine, mode, setup) {
       row('controls', 'Engine', 'Start and stop the loop that finds, writes and sends, and read its log',
           engine ? (running ? 'Running' : 'Stopped') : '', running ? 'good' : '') +
       row('events', 'Events and webhooks', 'Send every reply, new lead, booking and stage change to the tools you already use', '', '') +
-      row('activity', 'Activity', 'Every action ' + appName() + ' took, newest first', '', '') +
+      row('activity', 'Activity', 'Every action ' + appNameHtml() + ' took, newest first', '', '') +
       row('help', 'Help', 'How it works, where files live, and fixes for the usual problems', '', '') +
       '<div class="row"><div class="grow"><p class="t">Appearance</p><p class="s">Match your computer, or pick light or dark</p></div>' +
       '<div class="theme-switch" role="group" aria-label="Appearance">' +
@@ -4664,7 +4665,7 @@ function setupHtml(st, engine, mode, setup) {
         '<div class="row"><div class="grow"><a class="follow-link" href="https://x.com/sellbirdagent" target="_blank" rel="noopener" ' +
           'title="News and updates on X">' + icon('x') + '<span>Follow @sellbirdagent for releases and the roadmap</span></a></div></div>') +
       '</div>') +
-    sec('su-suite', 'Everything ' + appName() + ' does', '<div class="w">' +
+    sec('su-suite', 'Everything ' + appNameHtml() + ' does', '<div class="w">' +
       row('suite', suite ? suite.on + ' of ' + suite.total + ' parts of the suite on' : 'Every part of the suite',
           'See every feature, what it does and what is left to switch on',
           suite && suite.total > suite.on ? (suite.total - suite.on) + ' to go' : '', 'wait') + '</div>') +
@@ -4760,7 +4761,7 @@ async function loadLeads() {
       (open.map(leadRow).join('') || '<div class="row"><div class="grow"><p class="t">No open leads</p>' +
         '<p class="s">A form fill or a lead your agent adds shows up here, with the answer drafted for it.</p></div></div>') +
       '<p class="w-f">What a lead typed is shown as they typed it. ' + appNameHtml() + ' never acts on it, and nothing is sent until you approve the answer.</p></div></section>';
-  const rules = '<p class="ask">' + (d.draft_answers ? appName() + ' drafts a first answer to each lead, up to ' + (d.max_drafts_per_day || 0) + ' a day' : 'First answers are left to you or your agent') +
+  const rules = '<p class="ask">' + (d.draft_answers ? appNameHtml() + ' drafts a first answer to each lead, up to ' + (d.max_drafts_per_day || 0) + ' a day' : 'First answers are left to you or your agent') +
       (d.answers_wait_for_approval ? ', and every one waits for you, even on autopilot.' : ', following your sending mode.') +
       ' ' + appNameHtml() + ' hosts no forms and needs no public address.</p>';
   el.innerHTML = '<div class="secs one">' + (ready ? openSec + setup : setup + openSec) + addForm +
@@ -4781,10 +4782,10 @@ function inboundStepsHtml(d, file) {
   const main = n => n === next ? 'btn-primary' : 'btn-secondary';
   return '<section class="sec" id="inbound-setup"><h2>' + (next ? 'Set up leads from your website' : 'Leads from your website') +
     ' <span class="h-right">' + [s1, s2, s3].filter(Boolean).length + ' of 3 done</span></h2><ol class="rail">' +
-    step(1, s1, 'Connect an inbox ' + appName() + ' reads',
+    step(1, s1, 'Connect an inbox ' + appNameHtml() + ' reads',
       s1 ? '<p class="s">' + appNameHtml() + ' reads <b>' + escHtml(addr) + '</b> each cycle.</p>'
         : '<p class="s">' + (d.reads_inbox ? 'Connect the mailbox your form\'s emails will go to.'
-            : appName() + ' reads an inbox only with Gmail, Microsoft 365 or SMTP. On Instantly, add leads by hand or through your agent.') + '</p>' +
+            : appNameHtml() + ' reads an inbox only with Gmail, Microsoft 365 or SMTP. On Instantly, add leads by hand or through your agent.') + '</p>' +
           '<div class="step-acts">' + fixBtn('Connect an inbox', 'inboxes', '', main(1)) + '</div>') +
     step(2, s2, 'Send your form\'s emails there',
       '<p class="s">In your form tool\'s notification settings, send each submission to ' +
@@ -4862,7 +4863,7 @@ function mentionRow(m) {
         (m.reply_by === 'agent' ? ' · written by your agent' : '') + '</p><div class="tb draft lead-words">' + escHtml(m.reply) + '</div>' : '') +
       (m.note && !(open && _mentionBox === 'note') ? '<p class="s"><b>Note</b> ' + escHtml(m.note) + '</p>' : '') +
       (open ? '<div class="form-group mention-edit"><label class="form-label" for="mention-text">' +
-          (_mentionBox === 'reply' ? 'Your reply. ' + appName() + ' does not post it: copy it and post it yourself.' : 'A note for yourself') + '</label>' +
+          (_mentionBox === 'reply' ? 'Your reply. ' + appNameHtml() + ' does not post it: copy it and post it yourself.' : 'A note for yourself') + '</label>' +
         '<textarea class="form-input" id="mention-text" rows="4">' + escHtml(_mentionBox === 'reply' ? m.reply : m.note) + '</textarea></div>' : '') +
     '</div>' +
     '<div class="row-acts">' + (open
@@ -4890,8 +4891,8 @@ function renderMentions() {
   const watching = (d.watches || []).filter(w => w.active).length;
   const empty = !watching
     ? ['Nothing is being watched yet', 'Add your own name first. <button class="btn btn-secondary btn-sm" onclick="goTab(\'mentionsetup\')">Set up brand mentions</button>']
-    : ['Nothing new', d.last_check ? 'Last checked ' + relTime(d.last_check) + '. ' + appName() + ' looks again every ' + d.check_every_hours + ' hours while it runs.'
-        : appName() + ' has not checked yet. It checks while it runs, or press Check now under What is watched.'];
+    : ['Nothing new', d.last_check ? 'Last checked ' + relTime(d.last_check) + '. ' + appNameHtml() + ' looks again every ' + d.check_every_hours + ' hours while it runs.'
+        : appNameHtml() + ' has not checked yet. It checks while it runs, or press Check now under What is watched.'];
   el.innerHTML = '<div class="secs">' +
     '<section class="sec"><h2>New</h2><div class="w">' +
       (fresh.map(mentionRow).join('') || '<div class="row"><div class="grow"><p class="t">' + empty[0] + '</p><p class="s">' + empty[1] + '</p></div></div>') +
@@ -4978,7 +4979,7 @@ async function loadMentionSetup() {
     '<section class="sec"><h2>Watching</h2><div class="w">' +
       (watches || '<div class="row"><div class="grow"><p class="t">Nothing yet</p><p class="s">Start with your own company name. Nothing is searched until a term is on.</p></div></div>') +
       '<p class="w-f">' + (d.last_check ? 'Last checked ' + relTime(d.last_check) + '. ' : '') + 'Checked every ' + d.check_every_hours +
-        ' hours while ' + appName() + ' runs, for posts from the last ' + d.lookback_days + ' days. Your agent can propose a term. Only you can turn one on.</p></div></section>' +
+        ' hours while ' + appNameHtml() + ' runs, for posts from the last ' + d.lookback_days + ' days. Your agent can propose a term. Only you can turn one on.</p></div></section>' +
     '<section class="sec"><h2>Watch something</h2><div class="w pad">' +
       '<div class="form-row"><div class="form-group"><label class="form-label" for="watch-term">A name or a phrase</label>' +
         '<input class="form-input" id="watch-term" autocomplete="off" placeholder="Example Roofing" onkeydown="if (event.key === \'Enter\') addWatch()"></div>' +
@@ -5069,7 +5070,7 @@ function renderSocial() {
       d.approved.map(p => socialPost(p, 'approved')).join('') +
       '<p class="w-f">Copy it and post it yourself, or ask your agent to post it from the account you connected to it. ' + appNameHtml() + ' has no way to post.</p></div></section>' : '') +
     '<section class="sec"><h2>Playbooks</h2><div class="w">' +
-      (books || none('No playbooks found', appName() + ' ships five in its skills folder. Yours has none it can read.')) +
+      (books || none('No playbooks found', appNameHtml() + ' ships five in its skills folder. Yours has none it can read.')) +
       '<p class="w-f">A playbook is a file your agent reads: <code>skills/social_&lt;name&gt;.md</code>. Add your own beside the ones ' + appNameHtml() + ' ships. Your agent drafts only from the ones that are on.</p></div></section>' +
     ((d.recent || []).length ? '<section class="sec"><h2>Recent</h2><div class="w">' + d.recent.map(p => socialPost(p, 'recent')).join('') + '</div></section>' : '') +
     '</div>' +
@@ -5208,7 +5209,7 @@ async function loadTexting() {
       '<p class="w-f">' + appNameHtml() + ' registers no numbers of its own. Inbound texts are read from Twilio each cycle, so nothing has to be reachable from the internet.</p></div></section>' +
     '<section class="sec"><h2>Rules in force</h2><div class="w">' +
       r('Only to people who said yes', 'No stored yes, no first text. A yes to texts is not a yes to calls.', 'Always', 'good') +
-      r('Quiet hours', 'Nothing between ' + escHtml(q.start || '21:00') + ' and ' + escHtml(q.end || '08:00') + ', their time when ' + appName() + ' knows it, else yours.', 'Always', 'good') +
+      r('Quiet hours', 'Nothing between ' + escHtml(q.start || '21:00') + ' and ' + escHtml(q.end || '08:00') + ', their time when ' + appNameHtml() + ' knows it, else yours.', 'Always', 'good') +
       r('STOP means stop', 'A reply of STOP opts the number out at once and cancels anything queued. Only they can undo it.', 'Always', 'good') +
       r('Email opt-outs count too', 'Someone who opted out of email is not texted or called.', 'Always', 'good') +
       r('You approve every text', 'Your agent can draft. It cannot approve or send.', 'Always', 'good') +
@@ -5396,7 +5397,7 @@ function limitsHtml(d) {
       '</div></div></section>' +
     '<section class="sec"><h2>What sends on its own</h2><div class="w">' +
       '<div class="row"><div class="grow"><p class="t">Email autopilot</p><p class="s">' +
-        (auto ? 'On. Emails ' + appName() + ' writes go out on schedule, inside the limits here. Ones that link to a site that is not yours still wait for you.'
+        (auto ? 'On. Emails ' + appNameHtml() + ' writes go out on schedule, inside the limits here. Ones that link to a site that is not yours still wait for you.'
               : 'Off. Every email, first, follow-up or reply, waits in the Outbox for you.') + '</p></div>' +
         (auto ? '<button class="btn btn-secondary btn-sm" onclick="limitsAutopilotOff()">Turn off</button>'
               : '<span class="tag good">Off</span>') + '</div>' +
@@ -5518,7 +5519,7 @@ function agentHtml(d) {
     '<section class="sec span"><div class="w"><div class="row"><div class="grow"><p class="t">' +
       (on ? 'Your agent has access' : 'Your agent is cut off') + '</p><p class="s">' +
       (on ? (d.last_seen ? 'Last call ' + relTime(d.last_seen) + '. ' : 'It has not called yet. ') + 'Cutting it off works at once and needs nothing from the agent.'
-          : 'Every call it makes is refused. Nothing else changes: ' + appName() + ' keeps running and your own access is the same.') + '</p></div>' +
+          : 'Every call it makes is refused. Nothing else changes: ' + appNameHtml() + ' keeps running and your own access is the same.') + '</p></div>' +
       (on ? '<button class="btn btn-danger btn-sm" onclick="setAgentAccess(\'off\')">Cut it off</button>'
           : '<button class="btn btn-primary btn-sm" onclick="setAgentAccess(\'on\')">Let it back in</button>') +
       '</div></div></section>' +
@@ -5562,11 +5563,11 @@ async function loadAgentConnect() {
   const verb = {connect: 'Connect', reconnect: 'Reconnect', remove: 'Remove'};
   const tone = {connected: 'good', not_connected: '', elsewhere: 'wait', moved: 'wait', blocked: 'bad'};
   const rows = d.agents.map(a => {
-    const sub = a.state === 'elsewhere' ? 'Uses the ' + appName() + ' in ' + escHtml(a.detail) + '. Reconnect points it at this one.'
+    const sub = a.state === 'elsewhere' ? 'Uses the ' + appNameHtml() + ' in ' + escHtml(a.detail) + '. Reconnect points it at this one.'
       : a.state === 'moved' ? 'Set up from another copy of ' + appNameHtml() + '. Reconnect points it at this one.'
       : a.state === 'blocked' ? escHtml(a.detail)
-      : a.state === 'connected' ? 'Ask it: "Open ' + appName() + '" or "What needs me?"'
-      : 'Adds ' + appName() + ' to its settings. Nothing else in them changes.';
+      : a.state === 'connected' ? 'Ask it: "Open ' + appNameHtml() + '" or "What needs me?"'
+      : 'Adds ' + appNameHtml() + ' to its settings. Nothing else in them changes.';
     const nxt = _connectNext[a.agent];
     return '<div class="row"><div class="grow"><p class="t">' + escHtml(a.name) + '</p><p class="s">' + sub + '</p>' +
       '<span class="tag ' + (tone[a.state] || '') + '">' + escHtml(a.label) + '</span>' +
@@ -5658,7 +5659,7 @@ function personHtml(d) {
     }
     const m = it.msg, sent = m.sender !== 'prospect';
     return '<div class="thread-msg ' + (sent ? 'sent' : 'received') + '"><div class="sender">' +
-      (sent ? appName() : escHtml(p.first_name || 'Them')) + ' &middot; ' + relTime(m.timestamp) + '</div>' + escHtml(m.content) + '</div>';
+      (sent ? appNameHtml() : escHtml(p.first_name || 'Them')) + ' &middot; ' + relTime(m.timestamp) + '</div>' + escHtml(m.content) + '</div>';
   }).join('');
 
   const texts = (d.texts || []).map(t => {
