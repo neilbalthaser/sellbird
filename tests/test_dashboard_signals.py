@@ -24,7 +24,8 @@ def client(monkeypatch):
     with tempfile.TemporaryDirectory() as tmp:
         db = Path(tmp) / "sellbird.db"
         monkeypatch.setattr(dash, "DB_PATH", db)
-        monkeypatch.setattr(dash, "WEB_DIR", Path(__file__).resolve().parent.parent / "sellbird" / "web")
+        import sellbird
+        monkeypatch.setattr(dash, "WEB_DIR", Path(sellbird.__file__).resolve().parent / "web")
         dash.token_store.configure(Path(tmp) / "data" / "dashboard-token")
         token = dash.token_store.get()
         with TestClient(dash.app, base_url="http://127.0.0.1:5555",
@@ -403,7 +404,8 @@ def test_cohort_browser_export_uses_auth_and_handles_failures():
     node = shutil.which('node')
     if not node:
         pytest.skip('node unavailable')
-    web = Path(__file__).resolve().parent.parent / 'sellbird' / 'web'
+    import sellbird
+    web = Path(sellbird.__file__).resolve().parent / 'web'
     script = r'''
 const fs = require('fs'), vm = require('vm');
 const calls = [], revoked = [], links = [];
@@ -465,7 +467,8 @@ def test_cohort_browser_ignores_superseded_pages_and_cleared_filters():
     node = shutil.which('node')
     if not node:
         pytest.skip('node unavailable')
-    app = Path(__file__).resolve().parent.parent / 'sellbird' / 'web' / 'app.js'
+    import sellbird
+    app = Path(sellbird.__file__).resolve().parent / 'web' / 'app.js'
     script = r'''
 const fs = require('fs'), vm = require('vm');
 const app = fs.readFileSync(process.argv[1], 'utf8');

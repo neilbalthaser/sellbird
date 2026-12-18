@@ -409,37 +409,83 @@ PYEOF
 
 BEFORE_DIGEST="$(tree_digest "$ENGINE_ROOT")"
 
-# 9. Full CPython 3.12 test suite against the INSTALLED wheel (never shadowing with raw source tree)
+# 9. Wheel-isolated packaging verification + full CPython 3.12 test suite
 if [[ "$SKIP_TESTS" -eq 0 ]]; then
-    echo "==> Running full Sellbird pytest suite against installed CPython 3.12 wheel..."
-    TEST_VENV="$WORK_DIR/test_venv"
-    TEST_RUN="$WORK_DIR/test_run"
-    mkdir -p "$TEST_RUN"
-    cp -a "$SRC_STAGE/tests" "$TEST_RUN/tests"
-    cp "$SRC_STAGE/pyproject.toml" "$TEST_RUN/pyproject.toml"
-    # Some unit tests inspect repo-root files relative to Path(__file__).parent.parent;
-    # keep non-package assets without placing sellbird/ on sys.path.
-    for asset in LICENSE NOTICE README.md sellbird.yaml .env.example; do
-        [[ -f "$SRC_STAGE/$asset" ]] && cp "$SRC_STAGE/$asset" "$TEST_RUN/$asset"
-    done
-    for asset_dir in prompts skills; do
-        [[ -d "$SRC_STAGE/$asset_dir" ]] && cp -a "$SRC_STAGE/$asset_dir" "$TEST_RUN/$asset_dir"
-    done
+    echo "==> Verifying installed wheel assets & package-data (zero source-tree shadowing)..."
+    (
+        cd /tmp
+        env -i PATH=/usr/bin:/bin HOME="$WORK_DIR" \
+            "$ENGINE_PY" -I -B - "$ENGINE_ROOT" "$SITE_PACKAGES" "$ENGINE_VERSION" "$CONTRACT_VERSION" "$HEAD_COMMIT" <<'PYEOF'
+import importlib, os, pathlib, sys
+import sellbird
+from sellbird import _build_info, home, workspace_cli
 
+engine_root = pathlib.Path(sys.argv[1]).resolve()
+site_pkgs = pathlib.Path(sys.argv[2]).resolve()
+expected_ver, expected_contract, expected_commit = sys.argv[3], int(sys.argv[4]), sys.argv[5]
+
+pkg_dir = pathlib.Path(sellbird.__file__).resolve().parent
+assert pkg_dir.is_relative_to(site_pkgs), f"sellbird imported from {pkg_dir}, expected under {site_pkgs}"
+assert _build_info.ENGINE_VERSION == expected_ver, f"version mismatch: {_build_info.ENGINE_VERSION}"
+assert workspace_cli.CONTRACT_VERSION == expected_contract, f"contract mismatch: {workspace_cli.CONTRACT_VERSION}"
+assert _build_info.COMMIT == expected_commit, f"commit mismatch: {_build_info.COMMIT}"
+
+# Verify package-data web assets are present inside the installed wheel
+for rel in ("web/index.html", "web/app.js", "web/app.css", "web/auth.js", "web/card.html"):
+    p = pkg_dir / rel
+    assert p.is_file(), f"Missing packaged web asset in wheel: {p}"
+
+# Verify data-files defaults exist in <engine>/share/sellbird
+defaults = home.bundled_defaults()
+assert defaults is not None and defaults.resolve() == (engine_root / "share" / "sellbird"), f"Unexpected bundled_defaults: {defaults}"
+for req in ("sellbird.yaml", ".env.example"):
+    assert (defaults / req).is_file(), f"Missing shared default file: {defaults / req}"
+assert list((defaults / "prompts").glob("*.md")), "Missing shared prompts/*.md"
+assert list((defaults / "skills").glob("*.md")), "Missing shared skills/*.md"
+
+# Verify legacy harvey shim is stripped
+try:
+    importlib.import_module("harvey")
+    raise AssertionError("Legacy 'harvey' package should not be present in bundle")
+except ModuleNotFoundError:
+    pass
+
+print(f"    Verified wheel import + package-data + share/sellbird under {site_pkgs}")
+PYEOF
+    )
+
+    TEST_VENV="$WORK_DIR/test_venv"
     "$ENGINE_PY" -m venv --system-site-packages "$TEST_VENV"
+    # Mirror <engine>/share into the test venv so bundled_defaults() resolves
+    # the packaged wheel's share/sellbird data-files during wheel-isolated tests.
+    ln -s "$ENGINE_ROOT/share" "$TEST_VENV/share"
     "$TEST_VENV/bin/python3" -m pip install --quiet --no-input --disable-pip-version-check "pytest>=8.0,<9" "pytest-asyncio>=0.23,<1"
 
-    # Confirm `import sellbird` loads from the installed bundle wheel, NOT raw source
-    "$TEST_VENV/bin/python3" -B - "$SITE_PACKAGES" <<'PYEOF'
+    echo "==> Running wheel-isolated pytest against installed site-packages (no source sellbird/ on sys.path)..."
+    WHEEL_TEST_RUN="$WORK_DIR/wheel_test_run"
+    mkdir -p "$WHEEL_TEST_RUN/tests"
+    cp "$SRC_STAGE/pyproject.toml" "$WHEEL_TEST_RUN/pyproject.toml"
+    cp "$SRC_STAGE/tests/__init__.py" "$WHEEL_TEST_RUN/tests/__init__.py"
+    cp "$SRC_STAGE/tests/conftest.py" "$WHEEL_TEST_RUN/tests/conftest.py"
+    for tf in test_workspace_cli.py test_brain_provider.py test_dashboard_signals.py test_dashboard_opt_out.py test_dashboard_conversations.py; do
+        [[ -f "$SRC_STAGE/tests/$tf" ]] && cp "$SRC_STAGE/tests/$tf" "$WHEEL_TEST_RUN/tests/$tf"
+    done
+    (
+        cd "$WHEEL_TEST_RUN"
+        "$TEST_VENV/bin/python3" -B - "$SITE_PACKAGES" <<'PYEOF'
 import os, sys, sellbird
 site = os.path.realpath(sys.argv[1])
 actual = os.path.realpath(sellbird.__file__)
 assert actual.startswith(site), f"sellbird imported from {actual}, expected under {site}"
-print(f"    Verified wheel import path: {actual}")
+print(f"    Verified wheel-isolated import path: {actual}")
 PYEOF
+        PYTHONDONTWRITEBYTECODE=1 "$TEST_VENV/bin/python3" -B -m pytest -q -p no:cacheprovider
+    )
+    echo "    Wheel-isolated pytest suite: PASSED"
 
+    echo "==> Running full Sellbird CPython 3.12 compatibility suite against locked dependencies..."
     (
-        cd "$TEST_RUN"
+        cd "$SRC_STAGE"
         PYTHONDONTWRITEBYTECODE=1 "$TEST_VENV/bin/pytest" -q -p no:cacheprovider
     )
     echo "    Bundled CPython 3.12 full test suite: PASSED"

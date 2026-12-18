@@ -704,12 +704,12 @@ def _current_brain_provider() -> str:
 
 async def _sal_mail_status() -> dict:
     """Query Sal's loopback mail bridge and Sellbird's connected Sal inboxes (best-effort)."""
-    from sellbird.integrations.sal_mail import is_sal_dry_run, list_sal_accounts
+    from sellbird.integrations.sal_mail import is_sal_dry_run, list_sal_accounts, load_mail_endpoint
     from sellbird.mailboxes import MailboxStore
-    from sellbird.sal_runtime import SalRuntimeError, load_endpoint
+    from sellbird.sal_runtime import SalRuntimeError
 
     try:
-        load_endpoint()
+        load_mail_endpoint()
     except SalRuntimeError:
         return {
             "connected": False,

@@ -201,7 +201,8 @@ def _render_actions(convo):
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    source = (Path(__file__).resolve().parent.parent / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
+    import sellbird
+    source = (Path(sellbird.__file__).resolve().parent / "web" / "app.js").read_text(encoding="utf-8")
     parts = []
     for pattern in (r"^function escHtml\(.*?^}\n", r"^function appName\(.*?^}\n",
                     r"^function appNameHtml\(.*?^}\n", r"^function jsq\(.*?^}\n",

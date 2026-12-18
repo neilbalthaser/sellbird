@@ -232,7 +232,9 @@ def test_workspace_cli_errors_go_to_stderr(tmp_path):
 
 
 def test_web_app_uses_generic_host_prompt_handler():
-    app_js = (Path(__file__).resolve().parent.parent / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
+    import sellbird
+
+    app_js = (Path(sellbird.__file__).resolve().parent / "web" / "app.js").read_text(encoding="utf-8")
     assert "messageHandlers.hostPrompt" in app_js
     assert "messageHandlers.salPrompt" not in app_js
     for host_tool in ("sellbird_workspace", "sellbird_people", "sellbird_outreach", "sellbird_social"):
@@ -240,9 +242,10 @@ def test_web_app_uses_generic_host_prompt_handler():
 
 
 def test_brand_rendering_defaults_and_custom_app_name(monkeypatch):
+    import sellbird
     from sellbird import brand
 
-    raw_html = (Path(__file__).resolve().parent.parent / "sellbird" / "web" / "index.html").read_text(encoding="utf-8")
+    raw_html = (Path(sellbird.__file__).resolve().parent / "web" / "index.html").read_text(encoding="utf-8")
 
     # Default (unset) keeps Sellbird branding and injects meta tag
     monkeypatch.delenv("SELLBIRD_APP_NAME", raising=False)
@@ -283,7 +286,9 @@ def test_app_js_escapes_hostile_app_name_in_html_builders():
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    source = (Path(__file__).resolve().parent.parent / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
+    import sellbird
+
+    source = (Path(sellbird.__file__).resolve().parent / "web" / "app.js").read_text(encoding="utf-8")
     funcs = [
         re.search(rf"^function {name}\(.*?^}}\n", source, re.S | re.M).group(0)
         for name in ("escHtml", "appNameHtml", "sendingModeBanner", "sendingModeCard")
