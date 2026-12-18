@@ -16,17 +16,15 @@
 #   --out-dir <dir>     Output directory (default: ./dist)
 #   --allow-dirty       Allow uncommitted working tree & untagged HEAD (dev smoke only)
 #   --skip-sign         Skip Ed25519 signing of manifest.json (CI/dry-run only)
+#   --skip-tests        Skip full CPython 3.12 pytest suite (local script dev only)
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Pinned python-build-standalone CPython 3.12 (macOS Apple Silicon, install_only)
-PBS_RELEASE="20261215"
-PBS_FILENAME="cpython-3.12.16+${PBS_RELEASE}-aarch64-apple-darwin-install_only.tar.gz"
-PBS_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_RELEASE}/cpython-3.12.16%2B${PBS_RELEASE}-aarch64-apple-darwin-install_only.tar.gz"
-PBS_SHA256="8f49cf65aeaf5f9e412ba809c8fd298bdd062e51995dcbe68fc566d70495ead4"
+# shellcheck source=_bundle_python.sh
+source "$SCRIPT_DIR/_bundle_python.sh"
 
 BASE_URL="https://pub-52a483098f834f488790ad3c9c23f5d7.r2.dev/rainmaker"
 KEY_FILE="$HOME/.sal-signing/rainmaker-ed25519.pem"
@@ -35,6 +33,7 @@ CACHE_DIR="$HOME/Library/Caches/sellbird-bundle"
 VERSION_OVERRIDE=""
 ALLOW_DIRTY=0
 SKIP_SIGN=0
+SKIP_TESTS=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -44,6 +43,7 @@ while [[ $# -gt 0 ]]; do
         --out-dir) OUT_DIR="$2"; shift 2 ;;
         --allow-dirty) ALLOW_DIRTY=1; shift ;;
         --skip-sign) SKIP_SIGN=1; shift ;;
+        --skip-tests) SKIP_TESTS=1; shift ;;
         -h|--help)
             sed -n '2,22p' "$0"
             exit 0
@@ -143,24 +143,10 @@ ENGINE_VERSION = "${ENGINE_VERSION}"
 EOF
 
 # 3. Download and verify pinned python-build-standalone
-PY_TARBALL="$CACHE_DIR/$PBS_FILENAME"
-if [[ ! -f "$PY_TARBALL" ]]; then
-    echo "==> Downloading pinned python-build-standalone ($PBS_FILENAME)..."
-    curl -fsSL "$PBS_URL" -o "${PY_TARBALL}.tmp"
-    mv "${PY_TARBALL}.tmp" "$PY_TARBALL"
-fi
-ACTUAL_PY_SHA="$(shasum -a 256 "$PY_TARBALL" | awk '{print $1}')"
-if [[ "$ACTUAL_PY_SHA" != "$PBS_SHA256" ]]; then
-    echo "ERROR: python-build-standalone SHA-256 mismatch!" >&2
-    echo "       Expected: $PBS_SHA256" >&2
-    echo "       Actual:   $ACTUAL_PY_SHA" >&2
-    exit 1
-fi
+PY_TARBALL="$(ensure_pinned_python_tarball "$CACHE_DIR")"
 echo "==> Extracting verified Python runtime..."
-tar -xzf "$PY_TARBALL" -C "$WORK_DIR/py_extract" 2>/dev/null || {
-    mkdir -p "$WORK_DIR/py_extract"
-    tar -xzf "$PY_TARBALL" -C "$WORK_DIR/py_extract"
-}
+mkdir -p "$WORK_DIR/py_extract"
+tar -xzf "$PY_TARBALL" -C "$WORK_DIR/py_extract"
 mv "$WORK_DIR/py_extract/python"/* "$ENGINE_ROOT/"
 ENGINE_PY="$ENGINE_ROOT/bin/python3"
 
@@ -180,6 +166,13 @@ BUILD_VENV="$WORK_DIR/build_venv"
 SELLBIRD_WHL="$(ls "$WHEEL_DIR"/sellbird-*.whl | head -n 1)"
 "$ENGINE_PY" -m pip install --quiet --no-input --disable-pip-version-check \
     --no-deps "$SELLBIRD_WHL"
+
+# Fail immediately if pyproject.toml declares any dependency missing from requirements-bundle.lock
+echo "==> Verifying dependency completeness (pip check)..."
+if ! "$ENGINE_PY" -m pip check; then
+    echo "ERROR: Bundled runtime has missing or incompatible dependencies! Run ./scripts/update_bundle_lock.sh." >&2
+    exit 1
+fi
 
 # Verify pystray / PIL did NOT enter the bundle
 if "$ENGINE_PY" -I -c "import importlib.util, sys; sys.exit(0 if (importlib.util.find_spec('pystray') or importlib.util.find_spec('PIL')) else 1)"; then
@@ -378,7 +371,22 @@ out_path.write_text("".join(lines), encoding="utf-8")
 print(f"    Wrote add-on THIRD_PARTY_NOTICES.txt ({len(found_files)} upstream notice files indexed)")
 PYEOF
 
-# 9. Smoke tests from /tmp with strict allowlisted env
+# 9. Full CPython 3.12 test suite against the bundled runtime (before smoke immutability check)
+if [[ "$SKIP_TESTS" -eq 0 ]]; then
+    echo "==> Running full Sellbird pytest suite against bundled CPython 3.12 + locked wheels..."
+    TEST_VENV="$WORK_DIR/test_venv"
+    "$ENGINE_PY" -m venv --system-site-packages "$TEST_VENV"
+    "$TEST_VENV/bin/python3" -m pip install --quiet --no-input --disable-pip-version-check "pytest>=8.0,<9" "pytest-asyncio>=0.23,<1"
+    (
+        cd "$SRC_STAGE"
+        PYTHONDONTWRITEBYTECODE=1 "$TEST_VENV/bin/pytest" -q
+    )
+    echo "    Bundled CPython 3.12 full test suite: PASSED"
+else
+    echo "    WARNING: --skip-tests set; skipping full CPython 3.12 pytest suite."
+fi
+
+# 10. Smoke tests from /tmp with strict allowlisted env
 echo "==> Running /tmp smoke tests (immutability + pure-JSON CLI + LinkedIn guard + headless-shell launch)..."
 tree_digest() {
     python3 - "$1" <<'PYEOF'
