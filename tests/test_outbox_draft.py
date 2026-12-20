@@ -832,6 +832,86 @@ async def test_sender_threads_step2_followup_from_step1_message_id(tmp_path):
     assert sent_calls[0]["thread_ref"] == "thread-abc"
 
 
+@pytest.mark.asyncio
+async def test_api_lists_return_true_totals_and_truncation_metadata(tmp_path, monkeypatch):
+    from fastapi import Response as FastAPIResponse
+
+    db_path = tmp_path / "sellbird.db"
+    monkeypatch.setattr(dashboard, "DB_PATH", db_path)
+    state = StateManager(db_path=str(db_path))
+    await state.init_db()
+
+    # Seed 30 sent outbox rows (exceeding /api/outbox's 25-row UI cap) + 2 approved + 1 failed
+    pids = []
+    for i in range(30):
+        pid = await state.add_prospect(Prospect(
+            first_name=f"P{i}", last_name="Test", email=f"p{i}@example.test", email_status="verified",
+        ))
+        pids.append(pid)
+        await state.add_outbox_item(
+            prospect_id=pid, campaign_id=f"c-{i}", to_email=f"p{i}@example.test",
+            subject=f"subj {i}", body="body", send_at="2026-01-01T00:00:00+00:00",
+            status="sent",
+        )
+    await state.add_outbox_item(
+        prospect_id=pids[0], campaign_id="c-app-1", to_email="p0@example.test",
+        subject="app1", body="body", send_at="2026-01-01T00:00:00+00:00", status="approved",
+    )
+    await state.add_outbox_item(
+        prospect_id=pids[1], campaign_id="c-app-2", to_email="p1@example.test",
+        subject="app2", body="body", send_at="2026-01-01T00:00:00+00:00", status="sending",
+    )
+    await state.add_outbox_item(
+        prospect_id=pids[2], campaign_id="c-fail-1", to_email="p2@example.test",
+        subject="fail1", body="body", send_at="2026-01-01T00:00:00+00:00", status="failed",
+    )
+
+    outbox = await dashboard.get_outbox_api()
+    assert len(outbox["sent"]) == 25
+    assert outbox["sent_total"] == 30
+    assert outbox["approved_total"] == 2
+    assert outbox["failed_total"] == 1
+    assert outbox["pending_total"] == 0
+
+    # Array endpoints expose X-Total-Count and X-Truncated headers without altering JSON array shape
+    resp_p = FastAPIResponse()
+    prospects = await dashboard.get_prospects(resp_p)
+    assert isinstance(prospects, list) and len(prospects) == 30
+    assert resp_p.headers["X-Total-Count"] == "30"
+    assert resp_p.headers["X-Truncated"] == "false"
+
+    resp_c = FastAPIResponse()
+    campaigns = await dashboard.get_campaigns(resp_c)
+    assert isinstance(campaigns, list)
+    assert resp_c.headers["X-Total-Count"] == "0"
+    assert resp_c.headers["X-Truncated"] == "false"
+
+    resp_conv = FastAPIResponse()
+    convos = await dashboard.get_conversations(resp_conv)
+    assert isinstance(convos, list)
+    assert resp_conv.headers["X-Total-Count"] == "0"
+    assert resp_conv.headers["X-Truncated"] == "false"
+
+    resp_act = FastAPIResponse()
+    acts = await dashboard.get_activity(resp_act)
+    assert isinstance(acts, list)
+    assert resp_act.headers["X-Total-Count"] == "0"
+    assert resp_act.headers["X-Truncated"] == "false"
+
+    # Dict list endpoints expose *_total and truncated
+    leads = await dashboard.get_leads()
+    assert leads["leads_total"] == 0 and leads["truncated"] is False
+    mentions = await dashboard.get_mentions()
+    assert mentions["mentions_total"] == 0 and mentions["truncated"] is False
+    texting = await dashboard.get_texting()
+    assert texting["texts_total"] == 0 and texting["truncated"] is False
+    ev = await dashboard.get_events_api()
+    assert ev["events_total"] == len(ev["events"]) == 30 and ev["truncated"] is False
+    supp = await dashboard.get_suppressions()
+    assert supp["total"] == 0 and supp["truncated"] is False
+
+
+
 
 
 

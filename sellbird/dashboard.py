@@ -1705,9 +1705,17 @@ async def get_usage():
     }
 
 
+async def _count_rows(sql: str) -> int:
+    rows = await query_db(sql)
+    return int(rows[0]["n"]) if rows else 0
+
+
 @app.get("/api/prospects")
-async def get_prospects():
+async def get_prospects(response: Response):
     rows = await query_db("SELECT * FROM prospects ORDER BY created_at DESC LIMIT 200")
+    total = await _count_rows("SELECT COUNT(*) AS n FROM prospects")
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Truncated"] = "true" if total > len(rows) else "false"
     # Someone whose opt-out was undone keeps a way to see what happened.
     undone = {r["pid"] for r in await query_db(
         "SELECT DISTINCT json_extract(details_json, '$.prospect_id') AS pid FROM actions "
@@ -1754,11 +1762,14 @@ async def get_texting():
         await state.init_db()
         config = _events_config()
         texts = await state.get_texts(limit=100)
+        texts_total = await _count_rows("SELECT COUNT(*) AS n FROM texts")
         return {
             **(texting.status(config) if config is not None else {"enabled": False, "connected": False}),
             "config_file": _resolve_config_file().name,
             "pending": [t for t in texts if t["status"] == "pending_review"][::-1],
             "texts": texts,
+            "texts_total": texts_total,
+            "truncated": texts_total > len(texts),
             "consents": await state.get_consents(),
             "blocked": await state.get_phone_blocks(),
         }
@@ -1822,6 +1833,7 @@ async def get_leads():
         config = _events_config()
         inbound = getattr(config, "inbound", None)
         leads_ = await state.get_leads(limit=200)
+        leads_total = await _count_rows("SELECT COUNT(*) AS n FROM leads")
         # The inbox a form's emails should go to: the first one Sellbird
         # reads, or the sender address from the config.
         boxes = await query_db("SELECT address FROM mailboxes WHERE state != 'retired' ORDER BY created_at LIMIT 1")
@@ -1829,6 +1841,8 @@ async def get_leads():
         last_form = next((l for l in leads_ if l.get("via") == "form_email"), None)
         return {
             "leads": leads_,
+            "leads_total": leads_total,
+            "truncated": leads_total > len(leads_),
             "inbox_address": inbox,
             "last_form_lead": ({"at": last_form.get("created_at"), "form_name": last_form.get("form_name") or ""}
                                if last_form else None),
@@ -1927,9 +1941,12 @@ async def get_mentions():
         config = _events_config()
         settings = getattr(config, "mentions", None)
         found = await state.get_mentions(limit=200)
+        mentions_total = await _count_rows("SELECT COUNT(*) AS n FROM mentions")
         last = await state.get_setting(mentions.LAST_CHECK_KEY)
         return {
             "mentions": found,
+            "mentions_total": mentions_total,
+            "truncated": mentions_total > len(found),
             "new": sum(1 for m in found if m["status"] == "new"),
             "watches": await state.get_mention_watches(),
             "watch_kinds": mentions.WATCH_KIND_WORDS,
@@ -2206,12 +2223,16 @@ async def get_events_api():
         state = _state()
         await state.init_db()
         config = _events_config()
+        events_ = await state.get_events(limit=50)
+        events_total = await _count_rows("SELECT COUNT(*) AS n FROM events")
         return {
             "types": list(events.EVENT_TYPES),
             "endpoints": events.describe_endpoints(config) if config is not None else [],
             "signature_header": events.SIGNATURE_HEADER,
             "config_file": _resolve_config_file().name,
-            "events": await state.get_events(limit=50),
+            "events": events_,
+            "events_total": events_total,
+            "truncated": events_total > len(events_),
         }
     except Exception as e:
         return {"error": str(e)}
@@ -2320,8 +2341,9 @@ async def get_suppressions():
         await state.init_db()
         rows = await state.list_suppressions(limit=SUPPRESSIONS_SHOWN)
         counts = await query_db("SELECT reason, COUNT(*) AS n FROM suppressions GROUP BY reason")
+        total = sum(r["n"] for r in counts)
         return {"rows": rows, "counts": {r["reason"]: r["n"] for r in counts},
-                "total": sum(r["n"] for r in counts), "shown": SUPPRESSIONS_SHOWN}
+                "total": total, "shown": SUPPRESSIONS_SHOWN, "truncated": total > len(rows)}
     except Exception as e:
         return {"error": str(e)}
 
@@ -3221,18 +3243,24 @@ async def get_outbox_api():
             "paused": await state.get_setting("sending_paused"),
             "pending": await _with_context(
                 await state.get_outbox(status="pending_review", limit=100)),
-            # The list stops at 100; the count is every one waiting.
-            "pending_total": int((await query_db(
-                "SELECT COUNT(*) AS n FROM outbox WHERE status = 'pending_review'"))[0]["n"]),
+            # Each list is bounded for the UI; the *_total counts reflect every row in the DB.
+            "pending_total": await _count_rows(
+                "SELECT COUNT(*) AS n FROM outbox WHERE status = 'pending_review'"),
             # Mail going out right now leads the list.
             "approved": (await state.get_outbox(status="sending", limit=10)
                          + await state.get_outbox(status="approved", limit=50)),
+            "approved_total": await _count_rows(
+                "SELECT COUNT(*) AS n FROM outbox WHERE status IN ('sending', 'approved')"),
             "sent": (await query_db(
                 "SELECT * FROM outbox WHERE status = 'sent' "
                 "ORDER BY sent_at DESC LIMIT 25")),
+            "sent_total": await _count_rows(
+                "SELECT COUNT(*) AS n FROM outbox WHERE status = 'sent'"),
             "failed": (await query_db(
                 "SELECT * FROM outbox WHERE status IN ('failed','rejected','cancelled') "
                 "ORDER BY updated_at DESC LIMIT 25")),
+            "failed_total": await _count_rows(
+                "SELECT COUNT(*) AS n FROM outbox WHERE status IN ('failed','rejected','cancelled')"),
         }
     except Exception as e:
         return {"error": str(e)}
@@ -3909,8 +3937,11 @@ async def export_prospects(all: bool = False, min_score: int = 0, email_status: 
 
 
 @app.get("/api/campaigns")
-async def get_campaigns():
+async def get_campaigns(response: Response):
     rows = await query_db("SELECT * FROM campaigns ORDER BY created_at DESC LIMIT 100")
+    total = await _count_rows("SELECT COUNT(*) AS n FROM campaigns")
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Truncated"] = "true" if total > len(rows) else "false"
     sellbird_sends = _sellbird_can_send()
     send_as = "" if sellbird_sends else _send_as()
     footer = _compliance_view()["footer"]
@@ -4034,7 +4065,7 @@ async def get_offers_accepted():
 
 
 @app.get("/api/conversations")
-async def get_conversations(awaiting: bool = False):
+async def get_conversations(response: Response, awaiting: bool = False):
     rows = await query_db("""
         SELECT c.*, p.first_name, p.last_name, p.email as prospect_email, p.company,
                p.status as prospect_status
@@ -4042,6 +4073,9 @@ async def get_conversations(awaiting: bool = False):
         LEFT JOIN prospects p ON c.prospect_id = p.id
         ORDER BY c.updated_at DESC LIMIT 100
     """)
+    total = await _count_rows("SELECT COUNT(*) AS n FROM conversations")
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Truncated"] = "true" if total > len(rows) else "false"
     # The stored thread holds replies and Sellbird's answers; the cold emails
     # a reply answers live in the Outbox. Attach those (sent ones only) and
     # any answer still waiting for approval, so the page shows the exchange.
@@ -4410,8 +4444,11 @@ async def get_calendar(start: str = "", days: int = 7, tz: int = 0):
 
 
 @app.get("/api/activity")
-async def get_activity():
+async def get_activity(response: Response):
     rows = await query_db("SELECT * FROM actions ORDER BY created_at DESC LIMIT 100")
+    total = await _count_rows("SELECT COUNT(*) AS n FROM actions")
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Truncated"] = "true" if total > len(rows) else "false"
     for row in rows:
         try:
             row["details"] = json.loads(row.get("details_json", "{}"))
