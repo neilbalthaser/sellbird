@@ -48,3 +48,87 @@ def test_saving_writes_the_offer_and_keeps_everything_else(tmp_path):
                                         "entry_ideas": ["a plan", "a mockup"]}
     assert data["persona"]["name"] == "Maya"
     assert (tmp_path / "sellbird.local.yaml.bak").read_text().startswith("persona:")
+
+
+def test_long_offer_preserved_and_overflow_rejected_loudly(tmp_path):
+    from sellbird.offer import MAX_OFFER_CHARS
+
+    f = tmp_path / "sellbird.local.yaml"
+    f.write_text("product:\n  name: Brightline\n")
+    long_offer = "A" * 450  # Previously silently chopped at 300 chars
+    save_offer(f, long_offer)
+    data = yaml.safe_load(f.read_text())
+    assert data["product"]["offer"]["entry"] == long_offer
+
+    with pytest.raises(ValueError, match="max"):
+        save_offer(f, "B" * (MAX_OFFER_CHARS + 1))
+
+
+def _fake_request(payload: dict, principal: str = "agent"):
+    import json
+    from starlette.requests import Request
+
+    raw = json.dumps(payload).encode("utf-8")
+
+    async def receive():
+        return {"type": "http.request", "body": raw, "more_body": False}
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/offer/propose",
+        "headers": [(b"content-type", b"application/json")],
+    }
+    req = Request(scope, receive)
+    req.state.principal = principal
+    return req
+
+
+@pytest.mark.asyncio
+async def test_propose_offer_validates_length_and_pushes_company_refresh(tmp_path, monkeypatch):
+    import json
+    from sellbird import dashboard
+    from sellbird.offer import MAX_OFFER_CHARS, PROPOSED_KEY
+    from sellbird.state import StateManager
+
+    db_path = tmp_path / "sellbird.db"
+    monkeypatch.setattr(dashboard, "DB_PATH", db_path)
+    bus = dashboard._NavBus()
+    monkeypatch.setattr(dashboard, "_nav", bus)
+
+    # Overflow is rejected loudly with HTTP 400 (never silently truncated)
+    over = await dashboard.propose_offer(_fake_request({"entry": "X" * (MAX_OFFER_CHARS + 1)}))
+    assert over.status_code == 400
+    assert bus.seq == 0
+
+    # Multi-sentence offer (>300 chars) is stored in full and pushes a live 'company' refresh
+    entry = "This business runs lean. " * 20  # 500 chars
+    res = await dashboard.propose_offer(_fake_request({"entry": entry, "why": "Shifted CTA to self-serve"}))
+    assert res["ok"] is True
+
+    state = StateManager(db_path=str(db_path))
+    stored = json.loads(await state.get_setting(PROPOSED_KEY))
+    assert stored["entry"] == entry.strip()
+    assert stored["why"] == "Shifted CTA to self-serve"
+    assert bus.next_after(0) == {"seq": 1, "refresh": "company"}
+
+
+@pytest.mark.asyncio
+async def test_agent_propose_signals_pushes_signals_refresh(tmp_path, monkeypatch):
+    from sellbird import dashboard
+    from sellbird.signals import seed_signal_catalog
+    from sellbird.state import StateManager
+
+    db_path = tmp_path / "sellbird.db"
+    monkeypatch.setattr(dashboard, "DB_PATH", db_path)
+    bus = dashboard._NavBus()
+    monkeypatch.setattr(dashboard, "_nav", bus)
+
+    state = StateManager(db_path=str(db_path))
+    await state.init_db()
+    await seed_signal_catalog(state)
+    await state.set_signal_status("HIRING_ROLE", "rejected")
+
+    res = await dashboard.propose_signals(_fake_request({"codes": ["HIRING_ROLE"]}, principal="agent"))
+    assert res["proposed"] == ["HIRING_ROLE"]
+    assert bus.next_after(0) == {"seq": 1, "refresh": "signals"}

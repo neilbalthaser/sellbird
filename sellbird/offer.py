@@ -25,8 +25,29 @@ from sellbird.untrusted import UNTRUSTED_RULE, fence
 
 logger = logging.getLogger("sellbird.offer")
 
-MAX_OFFER_CHARS = 300
+MAX_OFFER_CHARS = 2000
+MAX_OFFER_WHY_CHARS = 1000
 SUGGESTIONS = 4
+
+
+def validate_offer_entry(entry: str) -> str:
+    """Normalize whitespace and reject offers over MAX_OFFER_CHARS loudly."""
+    cleaned = " ".join(str(entry or "").split())
+    if len(cleaned) > MAX_OFFER_CHARS:
+        raise ValueError(
+            f"offer is {len(cleaned):,} characters (max {MAX_OFFER_CHARS:,})"
+        )
+    return cleaned
+
+
+def validate_offer_why(why: str) -> str:
+    """Normalize whitespace and reject overly long offer rationales loudly."""
+    cleaned = " ".join(str(why or "").split())
+    if len(cleaned) > MAX_OFFER_WHY_CHARS:
+        raise ValueError(
+            f"offer explanation is {len(cleaned):,} characters (max {MAX_OFFER_WHY_CHARS:,})"
+        )
+    return cleaned
 
 SUGGEST_PROMPT = """You help a business design the offer at the end of its cold emails.
 
@@ -151,7 +172,7 @@ async def preview_email(brain, state, config, entry: str) -> dict:
 def save_offer(config_file: Path, entry: str, ideas: list[str] | None = None) -> Path:
     """Write ``entry`` (and the ideas, when given) to product.offer in the
     config file. Keeps a .bak of the file as it was."""
-    entry = " ".join(str(entry or "").split())[:MAX_OFFER_CHARS]
+    entry = validate_offer_entry(entry)
     raw = read_user_text(config_file)
     data = yaml.safe_load(raw) or {}
     product = data.setdefault("product", {})
@@ -241,6 +262,7 @@ def company_view(config, root: Path, proposed: dict | None = None, trained_url: 
         "icp": {"industries": list(icp.industries or []), "titles": list(icp.titles or []),
                 "company_size": icp.company_size, "geography": list(icp.geography or [])},
         "offer": {**offer_view(config), "proposed": proposed or None},
+        "offer_max_chars": MAX_OFFER_CHARS,
         "compliance": {"postal_address": _compliance(config).postal_address,
                        "opt_out_line": _compliance(config).opt_out_line},
         "email_rules": _read_email_rules_text(config, root),

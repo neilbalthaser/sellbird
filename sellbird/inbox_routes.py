@@ -184,6 +184,9 @@ async def pause_inbox(mailbox_id: str, request: Request):
     await store.set_pause(row["id"], reason)
     await store.log_action(action_type="inbox_paused", agent="agent" if principal == "agent" else "you",
                            details={"inbox": row["address"], "reason": reason})
+    if principal == "agent":
+        from sellbird import dashboard as _dash
+        _dash._notify_agent_change(request, "inboxes", row["id"])
     return {"success": True, "paused": True, "address": row["address"]}
 
 

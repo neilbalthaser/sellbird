@@ -6260,22 +6260,61 @@ async function listenForGoTo() {
       goToPage(d.page);
       api('/api/navigate/ack', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({seq: d.seq, tab: NAV_TAB})});
-    } else if (!first && d.refresh === 'outbox') {
-      if (currentTab === 'outbox') {
-        if (_desk.editing) {
-          _desk.staleWhileEditing = true;
-          showToast(agentName() + ' updated a draft in Outbox — save or cancel your edit to see the latest.', '');
-        } else {
-          const same = Boolean(d.item_id && d.item_id === _desk.open);
-          loadOutbox();
-          showToast(same ? 'Draft updated by ' + agentName() + '.' : 'Outbox updated by ' + agentName() + '.', 'success');
-        }
-      } else {
-        api('/api/today').then(t => { if (t && !t.error) applyCounts(t); });
-      }
-      loadAgentReport();
+    } else if (!first && d.refresh) {
+      handleAgentRefresh(d.refresh, d.item_id || '');
     }
   }
+}
+
+function handleAgentRefresh(target, itemId) {
+  const who = agentName();
+  if (target === 'outbox') {
+    if (currentTab === 'outbox') {
+      if (_desk.editing) {
+        _desk.staleWhileEditing = true;
+        showToast(who + ' updated a draft in Outbox — save or cancel your edit to see the latest.', '');
+      } else {
+        const same = Boolean(itemId && itemId === _desk.open);
+        loadOutbox();
+        showToast(same ? 'Draft updated by ' + who + '.' : 'Outbox updated by ' + who + '.', 'success');
+      }
+    }
+  } else if (target === 'company') {
+    if (currentTab === 'company') {
+      if (isCompanyFormDirty()) {
+        refreshProposedOfferOnly(who);
+      } else {
+        loadCompany();
+        showToast(who + ' updated Your company.', 'success');
+      }
+    } else {
+      api('/api/company').then(c => {
+        const badge = document.getElementById('nav-company');
+        if (badge && c && !c.error) badge.textContent = (c.offer && c.offer.proposed) ? '1' : '';
+      });
+    }
+  } else if (target === 'signals') {
+    if (currentTab === 'signals') { loadSignals(); showToast(who + ' proposed signals to review.', 'success'); }
+  } else if (target === 'prospects') {
+    if (currentTab === 'prospects') { loadProspects(); showToast(who + ' updated People.', 'success'); }
+    else if (currentTab === 'person') { loadPerson(); showToast(who + ' updated this person.', 'success'); }
+  } else if (target === 'leads') {
+    if (currentTab === 'leads') { loadLeads(); showToast(who + ' updated Leads.', 'success'); }
+  } else if (target === 'mentions') {
+    if (currentTab === 'mentions') { loadMentions(); showToast(who + ' updated Mentions.', 'success'); }
+  } else if (target === 'social') {
+    if (currentTab === 'social') { loadSocial(); showToast(who + ' updated Social.', 'success'); }
+  } else if (target === 'texts') {
+    if (currentTab === 'texts') { loadTexts(); showToast(who + ' drafted a text.', 'success'); }
+  } else if (target === 'inboxes') {
+    if (currentTab === 'inboxes') { loadInboxes(); showToast(who + ' paused an inbox.', ''); }
+    loadSellbirdStatus();
+  } else if (target === 'today') {
+    if (currentTab === 'today') loadTodayPage();
+    loadSellbirdStatus();
+  }
+  api('/api/today').then(t => { if (t && !t.error) applyCounts(t); });
+  loadAgentReport();
 }
 
 // ── Init & live refresh ──
@@ -6331,6 +6370,36 @@ let _offerIdeas = [];
 function lines(list) { return (list || []).join('\n'); }
 function splitLines(text) { return String(text || '').split('\n').map(x => x.trim()).filter(Boolean); }
 
+function renderProposedOfferHtml(proposed) {
+  if (!proposed) return '';
+  return `<div class="offer-proposed">
+      <div><span class="tag accent">Your agent proposed</span></div>
+      <p class="offer-proposed-text">${escHtml(proposed.entry)}</p>
+      ${proposed.why ? `<p class="desc">${escHtml(proposed.why)}</p>` : ''}
+      <div class="offer-actions">
+        <button class="btn btn-primary btn-sm" onclick="useProposedOffer()">Use this offer</button>
+        <button class="btn btn-secondary btn-sm" onclick="dismissProposedOffer()">Dismiss</button>
+      </div>
+    </div>`;
+}
+
+function isCompanyFormDirty() {
+  const body = document.getElementById('company-body');
+  if (!body) return false;
+  return Array.from(body.querySelectorAll('input, textarea')).some(el => el.value !== el.defaultValue);
+}
+
+async function refreshProposedOfferOnly(who) {
+  const data = await api('/api/company');
+  if (!data || data.error) return;
+  if (_company) _company.offer = data.offer;
+  const slot = document.getElementById('offer-proposed-slot');
+  if (slot) slot.innerHTML = renderProposedOfferHtml(data.offer && data.offer.proposed);
+  const badge = document.getElementById('nav-company');
+  if (badge) badge.textContent = (data.offer && data.offer.proposed) ? '1' : '';
+  showToast(who + ' proposed an offer — your unsaved edits were kept.', 'success');
+}
+
 async function loadCompany() {
   const body = document.getElementById('company-body');
   const data = await api('/api/company');
@@ -6359,18 +6428,10 @@ async function loadCompany() {
       <h3 id="co-offer-h">Your offer</h3>
       <span class="hint">What every first email ends by offering</span>
     </div>
-    ${o.proposed ? `<div class="offer-proposed">
-      <div><span class="tag accent">Your agent proposed</span></div>
-      <p class="offer-proposed-text">${escHtml(o.proposed.entry)}</p>
-      ${o.proposed.why ? `<p class="desc">${escHtml(o.proposed.why)}</p>` : ''}
-      <div class="offer-actions">
-        <button class="btn btn-primary btn-sm" onclick="useProposedOffer()">Use this offer</button>
-        <button class="btn btn-secondary btn-sm" onclick="dismissProposedOffer()">Dismiss</button>
-      </div>
-    </div>` : ''}
+    <div id="offer-proposed-slot">${renderProposedOfferHtml(o.proposed)}</div>
     <p class="desc">Each first email names something ${appNameHtml()} found about the prospect, says what it costs them, and offers this as the fix. Make it free, specific, and something you can deliver this week. ${o.entry ? '' : '<b>No offer yet</b>, so first emails end with a question instead. '}The easiest way to work it out is to ask your coding agent: <i>"Help me work out my ${appNameHtml()} offer."</i></p>
-    <div class="form-group"><label class="form-label" for="offer-entry">Offer</label>
-      <textarea class="form-input" id="offer-entry" rows="2" maxlength="300" placeholder="e.g. a written plan for getting you onto page one of Google">${escHtml(o.entry || '')}</textarea></div>
+    <div class="form-group"><label class="form-label" for="offer-entry">Offer <span class="hint" id="offer-entry-count">${(o.entry || '').length.toLocaleString()} / ${(data.offer_max_chars || 2000).toLocaleString()}</span></label>
+      <textarea class="form-input" id="offer-entry" rows="4" maxlength="${data.offer_max_chars || 2000}" oninput="updateOfferCount()" placeholder="e.g. a written plan for getting you onto page one of Google">${escHtml(o.entry || '')}</textarea></div>
     <div class="offer-actions">
       <button class="btn btn-primary btn-sm" onclick="saveOffer()">Save offer</button>
       <button class="btn btn-secondary btn-sm" id="offer-preview-btn" onclick="previewOffer()">Preview an email</button>
@@ -6535,6 +6596,8 @@ async function saveCompanySection(section, objectionsOnly) {
   const r = await api('/api/company', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                        body: JSON.stringify({section, fields})});
   if (r && r.success) {
+    const body = document.getElementById('company-body');
+    if (body) body.querySelectorAll('input, textarea').forEach(el => { el.defaultValue = el.value; });
     if (section === 'persona') {
       const hint = document.getElementById('co-s-hint');
       if (hint) {
@@ -6548,6 +6611,14 @@ async function saveCompanySection(section, objectionsOnly) {
     showToast(r.message, 'success');
   }
   else showToast((r && r.message) || 'Couldn\'t save.', 'error');
+}
+
+function updateOfferCount() {
+  const el = document.getElementById('offer-entry');
+  const out = document.getElementById('offer-entry-count');
+  if (!el || !out) return;
+  const max = Number(el.getAttribute('maxlength')) || 2000;
+  out.textContent = el.value.length.toLocaleString() + ' / ' + max.toLocaleString();
 }
 
 function updateEmailRulesCount() {
@@ -6650,6 +6721,7 @@ function renderOfferIdeas() {
 function useOfferIdea(i) {
   const el = document.getElementById('offer-entry');
   el.value = _offerIdeas[i].offer;
+  updateOfferCount();
   el.focus();
 }
 

@@ -976,9 +976,12 @@ async def suggest_offer():
 @app.post("/api/offer/preview")
 async def preview_offer(request: Request):
     """One real first email written with this offer. Nothing is saved or sent."""
-    from sellbird.offer import MAX_OFFER_CHARS, preview_email
+    from sellbird.offer import preview_email, validate_offer_entry
     body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
-    entry = " ".join(str((body or {}).get("entry") or "").split())[:MAX_OFFER_CHARS]
+    try:
+        entry = validate_offer_entry((body or {}).get("entry") or "")
+    except ValueError as e:
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=400)
     if not entry:
         return JSONResponse({"ok": False, "message": "Write an offer first."}, status_code=400)
     try:
@@ -992,9 +995,12 @@ async def preview_offer(request: Request):
 @app.post("/api/offer")
 async def save_offer_route(request: Request):
     """Save the offer to product.offer.entry. The Writer reads it on its next run."""
-    from sellbird.offer import MAX_OFFER_CHARS, save_offer
+    from sellbird.offer import save_offer, validate_offer_entry
     body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
-    entry = " ".join(str((body or {}).get("entry") or "").split())[:MAX_OFFER_CHARS]
+    try:
+        entry = validate_offer_entry((body or {}).get("entry") or "")
+    except ValueError as e:
+        return JSONResponse({"success": False, "message": f"Not saved: {e}."}, status_code=400)
     ideas = (body or {}).get("ideas")
     ideas = [str(i) for i in ideas] if isinstance(ideas, list) else None
     target = _offer_config_file()
@@ -1004,6 +1010,8 @@ async def save_offer_route(request: Request):
         state = _state()
         await state.init_db()
         await state.delete_setting(PROPOSED_KEY)
+    except ValueError as e:
+        return JSONResponse({"success": False, "message": f"Not saved: {e}."}, status_code=400)
     except Exception as e:
         return JSONResponse({"success": False, "message": f"Couldn't save to {target.name}: {e}"},
                             status_code=500)
@@ -1146,16 +1154,20 @@ async def start_company_train(request: Request):
 async def propose_offer(request: Request):
     """Your agent's proposed offer, waiting for you to use or dismiss it on
     Your company. Proposing changes nothing that's sent."""
-    from sellbird.offer import MAX_OFFER_CHARS, PROPOSED_KEY
+    from sellbird.offer import PROPOSED_KEY, validate_offer_entry, validate_offer_why
     body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
-    entry = " ".join(str((body or {}).get("entry") or "").split())[:MAX_OFFER_CHARS]
-    why = " ".join(str((body or {}).get("why") or "").split())[:500]
+    try:
+        entry = validate_offer_entry((body or {}).get("entry") or "")
+        why = validate_offer_why((body or {}).get("why") or "")
+    except ValueError as e:
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=400)
     if not entry:
         return JSONResponse({"ok": False, "message": "An offer is required."}, status_code=400)
     state = _state()
     await state.init_db()
     await state.set_setting(PROPOSED_KEY, json.dumps({"entry": entry, "why": why,
                                                       "at": datetime.now(timezone.utc).isoformat()}))
+    _notify_agent_change(request, "company")
     return {"ok": True, "message": "Proposed. The user confirms it on the Your company tab "
                                     "(dashboard → Your company → Your offer → Use this offer)."}
 
@@ -1791,6 +1803,8 @@ async def draft_text(request: Request):
     result = await texting.draft(state, config, prospect_id=str(body.get("prospect_id") or ""),
                                  phone=str(body.get("phone") or ""), body=str(body.get("body") or ""),
                                  by=_who(request))
+    if result["success"]:
+        _notify_agent_change(request, "texts", str(result.get("id") or ""))
     return result if result["success"] else JSONResponse(result, status_code=409)
 
 
@@ -1888,6 +1902,9 @@ async def add_lead_route(request: Request):
             state, config, result["lead_id"], body=answer,
             subject=str(body.get("answer_subject") or ""), by=_who(request))
     _deliver_events_soon(state)
+    _notify_agent_change(request, "leads", str(result.get("lead_id") or ""))
+    if isinstance(result.get("answer"), dict) and result["answer"].get("success"):
+        _notify_agent_change(request, "outbox", str(result["answer"].get("outbox_id") or ""))
     return result
 
 
@@ -1901,6 +1918,9 @@ async def answer_lead(lead_id: str, request: Request):
     await state.init_db()
     result = await leads.queue_answer(state, _events_config(), lead_id, body=str(body.get("body") or ""),
                                       subject=str(body.get("subject") or ""), by=_who(request))
+    if result["success"]:
+        _notify_agent_change(request, "leads", lead_id)
+        _notify_agent_change(request, "outbox", str(result.get("outbox_id") or ""))
     return result if result["success"] else JSONResponse(result, status_code=409)
 
 
@@ -1973,6 +1993,8 @@ async def add_mention_watch(request: Request):
     await state.init_db()
     result = await mentions.add_watch(state, str(body.get("term") or ""), str(body.get("kind") or "brand"),
                                       by=_who(request))
+    if result["success"]:
+        _notify_agent_change(request, "mentions")
     return result if result["success"] else JSONResponse(result, status_code=400)
 
 
@@ -2008,6 +2030,7 @@ async def check_mentions(request: Request):
     if not await state.get_mention_watches(active_only=True):
         return _refuse("Nothing is being watched yet. Add a term first.", 409)
     report = await mentions.check(state, config, allow_paid=_who(request) == "you")
+    _notify_agent_change(request, "mentions")
     return {"success": True, **report}
 
 
@@ -2022,6 +2045,8 @@ async def update_mention_route(mention_id: str, request: Request):
     text = lambda key: None if body.get(key) is None else str(body.get(key))  # noqa: E731
     result = await mentions.update(state, mention_id, kind=text("kind"), note=text("note"),
                                    reply=text("reply"), by=_who(request))
+    if result["success"]:
+        _notify_agent_change(request, "mentions", mention_id)
     return result if result["success"] else JSONResponse(result, status_code=400)
 
 
@@ -2034,6 +2059,8 @@ async def mention_to_lead(mention_id: str, request: Request):
     result = await mentions.to_lead(state, mention_id, by=_who(request))
     if result["success"]:
         _deliver_events_soon(state)
+        _notify_agent_change(request, "mentions", mention_id)
+        _notify_agent_change(request, "prospects", str(result.get("prospect_id") or ""))
     return result if result["success"] else JSONResponse(result, status_code=409)
 
 
@@ -2098,6 +2125,8 @@ async def draft_social_post(request: Request):
     result = await social.draft(state, playbook_key=str(body.get("playbook") or ""),
                                 platform=str(body.get("platform") or ""), body=str(body.get("body") or ""),
                                 media_note=str(body.get("media_note") or ""), by=_who(request))
+    if result["success"]:
+        _notify_agent_change(request, "social", str(result.get("id") or ""))
     return result if result["success"] else JSONResponse(result, status_code=409)
 
 
@@ -2119,6 +2148,8 @@ async def act_on_social_post(post_id: str, action: str, request: Request):
         result = await social.mark_posted(state, post_id, url=str(body.get("url") or ""), by=_who(request))
     else:
         return _refuse("There is no such action.", 404)
+    if result["success"]:
+        _notify_agent_change(request, "social", post_id)
     return result if result["success"] else JSONResponse(result, status_code=409)
 
 
@@ -2675,6 +2706,12 @@ class _NavBus:
 _nav = _NavBus()
 
 
+def _notify_agent_change(request: Request, target: str, item_id: str = "") -> None:
+    """Push a live refresh event to open dashboard tabs when the agent mutates state."""
+    if getattr(request.state, "principal", "") == "agent":
+        _nav.push_refresh(target, item_id)
+
+
 async def _go(screen: str) -> dict:
     if not _nav.open_tabs():
         return {"ok": True, "delivered": False, "open_tabs": 0, "page": screen}
@@ -3038,6 +3075,7 @@ async def set_person_deal(prospect_id: str, request: Request):
     if deal is None:
         return _refuse("No such person.", 404)
     await state.log_action("deal_updated", _who(request), {"prospect_id": prospect_id})
+    _notify_agent_change(request, "prospects", prospect_id)
     return {"success": True, "deal": deal}
 
 
@@ -3099,6 +3137,7 @@ async def set_prospect_stage(prospect_id: str, request: Request):
                                    reason=str(body.get("reason") or "")[:300], manual=True)
     if change is not None:
         _deliver_events_soon(state)
+        _notify_agent_change(request, "prospects", prospect_id)
     return {"success": True, "stage": stage, "changed": change is not None, "change": change}
 
 
@@ -3129,6 +3168,7 @@ async def record_prospect_meeting(prospect_id: str, request: Request):
                                          note=str(body.get("note") or ""), by=_who(request))
     if meeting is not None:
         _deliver_events_soon(state)
+        _notify_agent_change(request, "prospects", prospect_id)
     return {"success": True, "meeting": meeting}
 
 
@@ -3905,6 +3945,7 @@ async def sending_toggle(action: str, request: Request):
         await state.init_db()
         if action == "pause":
             await state.set_setting("sending_paused", "paused from dashboard")
+            _notify_agent_change(request, "today")
         else:
             await state.set_setting("sending_paused", "")
             await state.set_setting("bounce_count", "0")
@@ -5264,6 +5305,7 @@ async def propose_signals(request: Request):
                 "agent" if _who(request) == "agent" else "user",
                 {"codes": proposed},
             )
+            _notify_agent_change(request, "signals")
         return {
             "success": True,
             "proposed": proposed,
