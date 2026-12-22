@@ -826,7 +826,13 @@ Generate 8-12 objections covering:
 Each response should be 1-2 sentences, consultative (not defensive), and end with
 a question or redirect that keeps the conversation going.
 
-Return a JSON object where keys are objections and values are non-empty responses."""
+Return a JSON array of objects, each with an "objection" field and a "response" field (both non-empty strings):
+[
+  {{
+    "objection": "The prospect's objection",
+    "response": "Your 1-2 sentence consultative response ending with a question or redirect"
+  }}
+]"""
 
         for attempt in range(MAX_OBJECTION_ATTEMPTS):
             result = await self.brain.think_json(
@@ -841,19 +847,22 @@ Return a JSON object where keys are objections and values are non-empty response
                 )
                 return None
 
-            # Accept only a non-empty dictionary of non-empty string pairs.
-            if isinstance(result, dict) and result:
+            # Accept only a non-empty list of {"objection", "response"} objects
+            # with non-empty string values, then convert to the {objection: response}
+            # mapping stored in sellbird.local.yaml.
+            if isinstance(result, list) and result:
                 valid = all(
-                    isinstance(objection, str)
-                    and objection.strip()
-                    and isinstance(response, str)
-                    and response.strip()
-                    for objection, response in result.items()
+                    isinstance(item, dict)
+                    and isinstance(item.get("objection"), str)
+                    and item["objection"].strip()
+                    and isinstance(item.get("response"), str)
+                    and item["response"].strip()
+                    for item in result
                 )
                 if valid:
                     cleaned = {
-                        objection.strip(): response.strip()
-                        for objection, response in result.items()
+                        item["objection"].strip(): item["response"].strip()
+                        for item in result
                     }
                     logger.info(
                         "Generated %s valid objection responses.", len(cleaned)
@@ -868,10 +877,10 @@ Return a JSON object where keys are objections and values are non-empty response
                 )
                 prompt += """
 
-IMPORTANT: Your previous response was invalid or empty.
-Return a NON-EMPTY JSON object containing objection strings as keys
-and non-empty consultative response strings as values.
-Do not return an empty object, markdown, or explanations.
+IMPORTANT: Your previous response could not be parsed as the required JSON array.
+Reply strictly with a non-empty JSON array of objects, where each object has non-empty
+string values for both "objection" and "response":
+[{"objection": "...", "response": "..."}]
 """
 
         logger.error(

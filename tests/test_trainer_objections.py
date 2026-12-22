@@ -6,7 +6,18 @@ import pytest
 from sellbird.trainer import Trainer
 
 
-VALID = {
+VALID_LIST = [
+    {
+        "objection": "Too expensive",
+        "response": "Let's compare the return on investment. What budget are you working with?",
+    },
+    {
+        "objection": "Already using a competitor",
+        "response": "What would you improve about your current solution?",
+    },
+]
+
+EXPECTED_DICT = {
     "Too expensive": "Let's compare the return on investment. What budget are you working with?",
     "Already using a competitor": "What would you improve about your current solution?",
 }
@@ -36,46 +47,56 @@ def make_trainer(outcomes):
 
 @pytest.mark.asyncio
 async def test_valid_objections_are_accepted():
-    trainer = make_trainer([(VALID, False)])
+    trainer = make_trainer([(VALID_LIST, False)])
 
     result = await trainer._generate_objections({}, {})
 
-    assert result == VALID
+    assert result == EXPECTED_DICT
     assert trainer.brain.calls == 1
 
 
 @pytest.mark.asyncio
 async def test_empty_objections_are_retried():
     trainer = make_trainer([
-        ({}, False),
-        (VALID, False),
+        ([], False),
+        (VALID_LIST, False),
     ])
 
     result = await trainer._generate_objections({}, {})
 
-    assert result == VALID
+    assert result == EXPECTED_DICT
     assert trainer.brain.calls == 2
 
 
 @pytest.mark.asyncio
-async def test_invalid_objection_pairs_are_rejected():
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        [{"objection": "Too expensive"}],
+        [{"objection": "Too expensive", "response": "   "}],
+        [{"objection": "", "response": "Valid response"}],
+        ["not a dict"],
+        {"Too expensive": "Dict instead of list"},
+    ],
+)
+async def test_invalid_objection_shapes_are_rejected(bad_payload):
     trainer = make_trainer([
-        ({"Too expensive": "", "": "Invalid response"}, False),
-        (VALID, False),
+        (bad_payload, False),
+        (VALID_LIST, False),
     ])
 
     result = await trainer._generate_objections({}, {})
 
-    assert result == VALID
+    assert result == EXPECTED_DICT
     assert trainer.brain.calls == 2
 
 
 @pytest.mark.asyncio
 async def test_retries_stop_after_invalid_responses():
     trainer = make_trainer([
-        ({}, False),
-        ({}, False),
-        ({}, False),
+        ([], False),
+        ([], False),
+        ([], False),
     ])
 
     result = await trainer._generate_objections({}, {})
@@ -99,8 +120,8 @@ async def test_provider_outage_does_not_trigger_retries():
 @pytest.mark.asyncio
 async def test_retry_prompt_explains_required_json_format():
     trainer = make_trainer([
-        ({}, False),
-        (VALID, False),
+        ([], False),
+        (VALID_LIST, False),
     ])
 
     await trainer._generate_objections({}, {})
