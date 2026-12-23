@@ -102,15 +102,26 @@ async def test_hunter_backfill_spends_no_credit_on_a_listed_company(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_discovery_drops_a_listed_company_before_it_becomes_a_row():
+async def test_discovery_drops_a_listed_company_before_it_becomes_a_row(monkeypatch):
+    from sellbird.collectors.qualify import EvidenceDossier, QualificationResult
+
     scout = make_scout([])
     ensured = []
 
-    async def search():
-        return [{"domain": LISTED, "name": "Acme"}, {"domain": OTHER, "name": "Lantern"}]
+    async def fake_plan(*a, **kw):
+        return ["custom b2b saas"]
 
-    async def no_directories():
-        return []
+    async def fake_search(query):
+        scout._last_search_backend = "ddg"
+        return [(f"https://{LISTED}", "Acme"), (f"https://{OTHER}", "Lantern")]
+
+    async def fake_qualify(brain, domain, config, **kw):
+        return QualificationResult(
+            domain=domain, verdict="accept", company_type="saas",
+            actual_industry="SaaS", estimated_size="1-5", fit_score=85,
+            reason="Micro B2B product", bdr_brief="Builds invoicing tools.",
+            dossier=EvidenceDossier(domain=domain, name=domain.split(".")[0].title(), pages_read=1),
+        )
 
     async def ensure(name, domain, **kw):
         ensured.append(domain)
@@ -119,8 +130,9 @@ async def test_discovery_drops_a_listed_company_before_it_becomes_a_row():
     async def no_signals(*a, **kw):
         return ""
 
-    scout._find_companies_via_search = search
-    scout._find_companies_via_directories = no_directories
+    monkeypatch.setattr("sellbird.agents.scout.plan_search_queries", fake_plan)
+    monkeypatch.setattr("sellbird.agents.scout.qualify_company", fake_qualify)
+    scout._web_search = fake_search
     scout._ensure_company = ensure
     scout._enrich_company_signals = no_signals
     await scout._prospect_via_company_discovery()

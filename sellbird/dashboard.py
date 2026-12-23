@@ -2898,6 +2898,8 @@ async def get_limits():
         return {"error": f"Couldn't read {path.name}: {e}"}
     state = _state()
     await state.init_db()
+    from sellbird.config import scout_policy
+    policy = scout_policy(config)
     email, usage = config.channels.email, config.usage
     window = email.send_window
     texting = getattr(config, "texting", None)
@@ -2906,6 +2908,7 @@ async def get_limits():
         "paused": await state.get_setting("sending_paused") or "",
         "mode": "approval" if email.require_approval else "autopilot",
         "provider": email.provider,
+        "brain_provider": config.brain.provider,
         "max_daily_sends": email.max_daily_sends,
         "per_inbox_daily_cap": email.per_inbox_daily_cap,
         "max_bounce_rate": email.max_bounce_rate,
@@ -2913,7 +2916,12 @@ async def get_limits():
         "follow_ups": bool(email.follow_ups),
         "sequence_length": config.writer.sequence_length,
         "quiet_hours": {"start": usage.quiet_hours.start, "end": usage.quiet_hours.end,
-                        "timezone": usage.quiet_hours.timezone},
+                        "timezone": usage.quiet_hours.timezone,
+                        "research_overnight": bool(policy.research_overnight)},
+        "max_daily_serper_searches": policy.max_daily_serper_searches,
+        "max_daily_email_checks": policy.max_daily_email_checks,
+        "serper_searches_today": await state.daily_counter_get("serper_searches"),
+        "email_checks_today": await state.daily_counter_get("email_checks"),
         "send_window": ({"start": window.start, "end": window.end,
                          "weekdays_only": bool(window.weekdays_only)} if window else None),
         "texting": ({"enabled": bool(texting.enabled), "quiet_start": texting.quiet_hours.start,
@@ -2971,6 +2979,12 @@ async def save_limits(request: Request):
                 raise ValueError("Bounce limit must be between 1% and 25%")
         quiet_start = _time_field("quiet_start")
         quiet_end = _time_field("quiet_end")
+        research_overnight = (
+            body.get("research_overnight")
+            if isinstance(body.get("research_overnight"), bool) else None
+        )
+        max_serper = _int_field("max_daily_serper_searches", 0, 5000)
+        max_email_checks = _int_field("max_daily_email_checks", 0, 5000)
         follow_ups = body.get("follow_ups") if isinstance(body.get("follow_ups"), bool) else None
         send_to_risky = body.get("send_to_risky") if isinstance(body.get("send_to_risky"), bool) else None
     except ValueError as e:
@@ -2995,12 +3009,18 @@ async def save_limits(request: Request):
             email_sec["send_to_risky"] = send_to_risky
         if seq_len is not None:
             data.setdefault("writer", {})["sequence_length"] = seq_len
-        if quiet_start is not None or quiet_end is not None:
+        if quiet_start is not None or quiet_end is not None or research_overnight is not None:
             qh = data.setdefault("usage", {}).setdefault("quiet_hours", {})
             if quiet_start is not None:
                 qh["start"] = quiet_start
             if quiet_end is not None:
                 qh["end"] = quiet_end
+            if research_overnight is not None:
+                qh["research_overnight"] = research_overnight
+        if max_serper is not None:
+            data.setdefault("usage", {})["max_daily_serper_searches"] = max_serper
+        if max_email_checks is not None:
+            data.setdefault("usage", {})["max_daily_email_checks"] = max_email_checks
         # Validate before writing to disk
         SellbirdConfig(**data)
         cfg_path.with_name(cfg_path.name + ".bak").write_text(raw, encoding="utf-8")
@@ -4621,10 +4641,12 @@ async def start_discovery(request: Request):
         async def _go():
             global _discovery_report
             try:
+                from sellbird.brain import Brain
+                brain = Brain(state, config.brain)
                 # Discovery chains straight into profiling: reading the sites
                 # is free, and it is what makes the results worth anything.
                 result = await run_prospecting(state, config, provider, queries,
-                                               max_spend=max_spend)
+                                               max_spend=max_spend, brain=brain)
                 _discovery_report = {
                     **(result.discover or {}),
                     "profiled_companies": result.profiled_companies,

@@ -13,7 +13,7 @@ from sellbird.extensions import run_tick_steps
 from sellbird.sending_mode import sync_sending_mode
 from sellbird.config import (
     ConfigError, load_config, load_env, SellbirdConfig, legacy_sending_held, sending_notice,
-    compliance_notice, send_window_of,
+    compliance_notice, send_window_of, scout_policy,
 )
 from sellbird.integrations.mail_provider import NATIVE_PROVIDERS
 from sellbird.pidfile import (
@@ -102,6 +102,14 @@ def sends_through_quiet_hours(config: SellbirdConfig) -> bool:
     window = send_window_of(config)
     return bool(window is not None and window.recipient_timezone
                 and email.enabled and email.provider in NATIVE_PROVIDERS)
+
+
+def researches_through_quiet_hours(config: SellbirdConfig) -> bool:
+    """True when quiet hours run silent BDR research (Scout + Profile only).
+
+    Never drafts emails and never adds new sending.
+    """
+    return bool(scout_policy(config).research_overnight)
 
 
 def seconds_until_quiet_hours_end(config: SellbirdConfig) -> int:
@@ -408,12 +416,14 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
             # dashboard can switch it while Sellbird runs.
             await sync_sending_mode(config, state)
 
-            # 1. Check quiet hours. With send windows in recipients' own time
-            # zones, quiet hours only stop prospecting and writing: a cycle
-            # still reads replies and sends what's due (sends_through_quiet_hours).
+            # 1. Check quiet hours.
+            #    - `send_only`: existing recipient-timezone send window (unchanged).
+            #    - `research_only`: silent overnight BDR research (Scout + Profile only,
+            #      never drafts emails and never adds new sending).
             quiet = in_quiet_hours(config)
             send_only = quiet and sender.is_native and sends_through_quiet_hours(config)
-            if quiet and not send_only:
+            research_only = quiet and researches_through_quiet_hours(config)
+            if quiet and not send_only and not research_only:
                 sleep_for = seconds_until_quiet_hours_end(config)
                 logger.info(f"Quiet hours. Sleeping for {sleep_for // 60} minutes.")
                 await _set_engine_phase(state, "sleeping", "Quiet hours", sleep_seconds=sleep_for)
@@ -433,16 +443,27 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
                 if shutting_down:
                     break
                 continue
-            # Quiet hours wake only for cold email that can go now: due,
-            # inside its recipient's window, not held by a cap or a pause.
-            # Replies wait for the operator's hours, as they always have.
+            cold_due_now = send_only and await sender.cold_due_in_window()
+            policy = scout_policy(config)
+            research_needed_now = False
+            if research_only:
+                try:
+                    found_today = await state.count_companies_created_today()
+                except Exception:
+                    found_today = 0
+                research_needed_now = found_today < policy.overnight_target_companies
+
             sender.cold_only = send_only
-            if send_only and not await sender.cold_due_in_window():
+            if quiet and not cold_due_now and not research_needed_now:
+                reason = (
+                    "Overnight research target reached"
+                    if research_only else "Quiet hours"
+                )
                 logger.info(
-                    f"Quiet hours. No cold email can go now; checking again in "
+                    f"Quiet hours ({reason}). Checking again in "
                     f"{config.usage.heartbeat_interval_minutes} minutes."
                 )
-                await _set_engine_phase(state, "sleeping", "Quiet hours", sleep_seconds=interval)
+                await _set_engine_phase(state, "sleeping", reason, sleep_seconds=interval)
                 if await _interruptible_sleep(interval, stop_event):
                     break
                 continue
@@ -477,9 +498,17 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
                     break
                 continue
 
-            # 4. Decide what to do (in quiet hours: only read replies and send)
+            # 4. Decide what to do (in quiet hours: research only, plus existing
+            #    recipient-timezone cold sends when separately enabled)
             await _set_engine_phase(state, "working", "Checking pipeline")
-            if send_only:
+            if quiet and research_needed_now:
+                logger.info(
+                    "Quiet hours (overnight research): running Scout and Profile only "
+                    "(no email drafting, no new sending)."
+                )
+                summary = {"unprofiled": await state.count_companies_needing_profile()}
+                action = "overnight_research"
+            elif send_only:
                 logger.info("Quiet hours: reading replies, then sending what's due "
                             "in recipients' own time zones.")
                 summary = {}
@@ -492,6 +521,7 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
 
             _PHASE_LABELS = {
                 "prospect": "Scouting prospects",
+                "overnight_research": "Overnight research",
                 "write_campaign": "Drafting emails",
                 "send_campaign": "Sending emails",
                 "quiet_hours_send": "Checking replies",
@@ -506,7 +536,9 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
             has_open_convos = (summary.get("open_conversations", 0)
                                + summary.get("auto_reply_handoffs", 0)) > 0
 
-            if action == "prospect":
+            if action == "overnight_research":
+                tasks.append(("prospect", scout.run()))
+            elif action == "prospect":
                 tasks.append(("prospect", scout.run()))
                 # Analyst is cheap (no Claude calls) — keep analytics fresh
                 tasks.append(("analyze", analyst.run()))
@@ -520,14 +552,19 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
             # people who just replied before anything is sent. Native mail
             # providers drain the outbox every cycle, so their mailbox is
             # read every cycle too; any provider is read while a conversation
-            # is open.
+            # is open. Overnight research adds ZERO new sending.
             send_tasks = []
-            if action == "send_campaign":
-                send_tasks.append(("send_campaign", sender.run))
-            elif sender.is_native:
-                send_tasks.append(("send_outbox", sender.run))
-            if sender.is_native or has_open_convos:
-                tasks.append(("handle_replies", handler.run()))
+            if action == "overnight_research":
+                if cold_due_now:
+                    send_tasks.append(("send_outbox", sender.run))
+                    tasks.append(("handle_replies", handler.run()))
+            else:
+                if action == "send_campaign":
+                    send_tasks.append(("send_campaign", sender.run))
+                elif sender.is_native:
+                    send_tasks.append(("send_outbox", sender.run))
+                if sender.is_native or has_open_convos:
+                    tasks.append(("handle_replies", handler.run()))
 
             # Profiling rides along every cycle. It is three HTTP requests per
             # business with no model call, so it costs nothing against the
@@ -603,12 +640,13 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
 
             consecutive_errors = 0
 
-            # 8. Sleep until next heartbeat
+            # 8. Sleep until next heartbeat (shorter pacing between active overnight research rounds)
+            next_sleep = min(interval, 300) if action == "overnight_research" else interval
             logger.info(
-                f"Cycle complete. Sleeping for {config.usage.heartbeat_interval_minutes} minutes."
+                f"Cycle complete. Sleeping for {next_sleep // 60} minutes."
             )
-            await _set_engine_phase(state, "sleeping", "", sleep_seconds=interval)
-            if await _interruptible_sleep(interval, stop_event):
+            await _set_engine_phase(state, "sleeping", "", sleep_seconds=next_sleep)
+            if await _interruptible_sleep(next_sleep, stop_event):
                 break
 
         except (KeyboardInterrupt, asyncio.CancelledError):

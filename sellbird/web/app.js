@@ -5415,12 +5415,21 @@ function limitsHtml(d) {
       r('Sending hours', w ? 'Their local time' + (w.weekdays_only ? ', weekdays only' : '') + '.'
                           : 'No window set.',
         w ? escHtml(w.start) + ' to ' + escHtml(w.end) : 'Any time') +
-      '<div class="row"><div class="grow"><p class="t">Quiet hours</p><p class="s">' + appNameHtml() + ' sleeps during these hours (' + escHtml(q.timezone || 'local') + '). Set equal (e.g. 00:00 to 00:00) to turn off.</p></div>' +
+      '<div class="row"><div class="grow"><p class="t">Quiet hours</p><p class="s">Pause drafts and normal sending during these hours (' + escHtml(q.timezone || 'local') + '). Set equal (e.g. 00:00 to 00:00) to turn off.</p></div>' +
         '<div style="display:flex;align-items:center;gap:6px">' +
           '<input class="form-input" id="lim-quiet-start" type="time" style="width:108px" value="' + escHtml(q.start || '22:00') + '">' +
           '<span class="muted">to</span>' +
           '<input class="form-input" id="lim-quiet-end" type="time" style="width:108px" value="' + escHtml(q.end || '07:00') + '">' +
         '</div></div>' +
+      '<div class="row"><div class="grow"><p class="t">Overnight research</p><p class="s">Research and screen leads silently during quiet hours (research only — never drafts or adds new sending). Your Mac must stay awake with this app open for overnight research to run.</p></div>' +
+        '<select class="form-input" id="lim-research-overnight" style="width:130px">' +
+          '<option value="true"' + (q.research_overnight ? ' selected' : '') + '>On</option>' +
+          '<option value="false"' + (!q.research_overnight ? ' selected' : '') + '>Off</option>' +
+        '</select></div>' +
+      '<div class="row"><div class="grow"><p class="t">Daily Serper backup cap</p><p class="s">DuckDuckGo runs first for free; Serper is only used as failover (' + escHtml(String(d.serper_searches_today || 0)) + ' used today).</p></div>' +
+        '<input class="form-input" id="lim-max-serper" type="number" min="0" max="5000" style="width:82px;text-align:right" value="' + escHtml(String(d.max_daily_serper_searches ?? 50)) + '"></div>' +
+      '<div class="row"><div class="grow"><p class="t">Daily email verification cap</p><p class="s">Only strong-fit leads use verification credits (' + escHtml(String(d.email_checks_today || 0)) + ' used today).</p></div>' +
+        '<input class="form-input" id="lim-max-email-checks" type="number" min="0" max="5000" style="width:82px;text-align:right" value="' + escHtml(String(d.max_daily_email_checks ?? 50)) + '"></div>' +
       '<div class="row"><div class="grow"><p class="t">Follow-ups</p><p class="s">Stop automatically on a reply, booked meeting, or opt-out.</p></div>' +
         '<select class="form-input" id="lim-followups" style="width:130px">' +
           '<option value="0"' + (!d.follow_ups ? ' selected' : '') + '>Off</option>' +
@@ -5458,6 +5467,9 @@ async function saveEmailLimits() {
     max_bounce_rate: Number(document.getElementById('lim-bounce-pct').value) / 100,
     quiet_start: document.getElementById('lim-quiet-start').value,
     quiet_end: document.getElementById('lim-quiet-end').value,
+    research_overnight: document.getElementById('lim-research-overnight').value === 'true',
+    max_daily_serper_searches: Number(document.getElementById('lim-max-serper').value),
+    max_daily_email_checks: Number(document.getElementById('lim-max-email-checks').value),
     follow_ups: followVal > 0,
     sequence_length: followVal > 0 ? followVal : 1,
     send_to_risky: document.getElementById('lim-risky').value === 'true',
@@ -6483,6 +6495,10 @@ async function loadCompany() {
         <input class="form-input" id="co-i-size" value="${escHtml(icp.company_size)}"></div>
       <div class="form-group"><label class="form-label" for="co-i-geo">Where <span class="hint">one per line</span></label>
         <textarea class="form-input" id="co-i-geo" rows="2">${escHtml(lines(icp.geography))}</textarea></div>
+      <div class="form-group"><label class="form-label" for="co-i-criteria">Buyer criteria <span class="hint">optional, one per line</span></label>
+        <textarea class="form-input" id="co-i-criteria" rows="3" placeholder="e.g. Founder personally handles sales&#10;No dedicated sales team&#10;Sells their own product or service">${escHtml(lines(icp.criteria))}</textarea></div>
+      <div class="form-group"><label class="form-label" for="co-i-exclusions">Exclude <span class="hint">optional, one per line</span></label>
+        <textarea class="form-input" id="co-i-exclusions" rows="3" placeholder="e.g. M&amp;A advisory firms&#10;PE or VC funds&#10;Job boards and directories">${escHtml(lines(icp.exclusions))}</textarea></div>
     </div>
     <div class="offer-actions"><button class="btn btn-primary btn-sm" onclick="saveCompanySection('icp')">Save</button></div>
   </section>
@@ -6580,7 +6596,8 @@ async function saveCompanySection(section, objectionsOnly) {
               key_benefits: splitLines(v('co-p-benefits'))};
   } else if (section === 'icp') {
     fields = {industries: splitLines(v('co-i-industries')), titles: splitLines(v('co-i-titles')),
-              company_size: v('co-i-size'), geography: splitLines(v('co-i-geo'))};
+              company_size: v('co-i-size'), geography: splitLines(v('co-i-geo')),
+              criteria: splitLines(v('co-i-criteria')), exclusions: splitLines(v('co-i-exclusions'))};
   } else if (section === 'persona') {
     fields = {name: v('co-s-name'), role: v('co-s-role'), company: v('co-s-company'), tone: v('co-s-tone')};
   } else if (section === 'compliance') {

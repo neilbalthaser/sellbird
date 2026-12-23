@@ -692,6 +692,36 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE usage_log ADD COLUMN sal_calls INTEGER DEFAULT 0;
     """,
+    # ── v25: pre-registration AI screening cache and search query history ──
+    """
+    CREATE TABLE IF NOT EXISTS discovery_evaluations (
+        domain TEXT NOT NULL,
+        icp_hash TEXT NOT NULL,
+        verdict TEXT NOT NULL,
+        company_type TEXT DEFAULT '',
+        estimated_size TEXT DEFAULT '',
+        fit_score INTEGER DEFAULT 0,
+        reason TEXT DEFAULT '',
+        source_url TEXT DEFAULT '',
+        evaluated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (domain, icp_hash)
+    );
+    CREATE INDEX IF NOT EXISTS idx_disc_eval_icp
+        ON discovery_evaluations(icp_hash, evaluated_at);
+
+    CREATE TABLE IF NOT EXISTS discovery_queries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        icp_hash TEXT NOT NULL,
+        query TEXT NOT NULL,
+        backend TEXT DEFAULT '',
+        results_count INTEGER DEFAULT 0,
+        accepted_count INTEGER DEFAULT 0,
+        rejected_count INTEGER DEFAULT 0,
+        ran_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_disc_queries_icp
+        ON discovery_queries(icp_hash, ran_at);
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
@@ -3906,4 +3936,172 @@ class StateManager:
             # Claude budget the rest of the loop is rationing.
             "unprofiled": await self.count_companies_needing_profile(),
         }
+
+    # ── Pre-Registration Screening Cache, Query History & Daily API Caps ──
+
+    async def get_discovery_evaluation(self, domain: str, icp_hash: str) -> dict | None:
+        """Return cached screening evaluation for (domain, icp_hash), or None."""
+        domain = (domain or "").strip().lower()
+        if not domain or not icp_hash:
+            return None
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT domain, icp_hash, verdict, company_type, estimated_size,
+                          fit_score, reason, source_url, evaluated_at
+                   FROM discovery_evaluations
+                   WHERE domain = ? AND icp_hash = ?""",
+                (domain, icp_hash),
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def record_discovery_evaluation(
+        self,
+        *,
+        domain: str,
+        icp_hash: str,
+        verdict: str,
+        company_type: str = "",
+        estimated_size: str = "",
+        fit_score: int = 0,
+        reason: str = "",
+        source_url: str = "",
+    ) -> None:
+        """Persist a screening decision so rejected domains aren't re-checked until ICP changes."""
+        domain = (domain or "").strip().lower()
+        if not domain or not icp_hash:
+            return
+        async with self._connect() as db:
+            await db.execute(
+                """INSERT INTO discovery_evaluations
+                       (domain, icp_hash, verdict, company_type, estimated_size,
+                        fit_score, reason, source_url, evaluated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(domain, icp_hash) DO UPDATE SET
+                       verdict = excluded.verdict,
+                       company_type = excluded.company_type,
+                       estimated_size = excluded.estimated_size,
+                       fit_score = excluded.fit_score,
+                       reason = excluded.reason,
+                       source_url = excluded.source_url,
+                       evaluated_at = CURRENT_TIMESTAMP""",
+                (
+                    domain,
+                    icp_hash,
+                    (verdict or "").strip().lower(),
+                    (company_type or "").strip()[:60],
+                    (estimated_size or "").strip()[:40],
+                    int(fit_score or 0),
+                    (reason or "").strip()[:400],
+                    (source_url or "").strip()[:500],
+                ),
+            )
+            await db.commit()
+
+    async def recent_rejections(self, icp_hash: str, limit: int = 15) -> list[dict]:
+        """Most recent rejected candidates for this ICP (for query pivoting and reports)."""
+        if not icp_hash:
+            return []
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT domain, company_type, estimated_size, reason, evaluated_at
+                   FROM discovery_evaluations
+                   WHERE icp_hash = ? AND verdict = 'reject'
+                   ORDER BY evaluated_at DESC
+                   LIMIT ?""",
+                (icp_hash, max(1, int(limit))),
+            ) as cursor:
+                return [dict(r) for r in await cursor.fetchall()]
+
+    async def recent_discovery_queries(self, icp_hash: str, limit: int = 30) -> list[str]:
+        """Recent search queries run for this ICP so Scout avoids repeating them."""
+        if not icp_hash:
+            return []
+        async with self._connect() as db:
+            async with db.execute(
+                """SELECT query FROM discovery_queries
+                   WHERE icp_hash = ?
+                   ORDER BY id DESC
+                   LIMIT ?""",
+                (icp_hash, max(1, int(limit))),
+            ) as cursor:
+                return [r[0] for r in await cursor.fetchall() if r[0]]
+
+    async def record_discovery_query(
+        self,
+        *,
+        icp_hash: str,
+        query: str,
+        backend: str = "",
+        results_count: int = 0,
+        accepted_count: int = 0,
+        rejected_count: int = 0,
+    ) -> None:
+        """Record one search query execution."""
+        query = (query or "").strip()
+        if not query or not icp_hash:
+            return
+        async with self._connect() as db:
+            await db.execute(
+                """INSERT INTO discovery_queries
+                       (icp_hash, query, backend, results_count, accepted_count, rejected_count)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    icp_hash,
+                    query[:300],
+                    (backend or "").strip()[:40],
+                    int(results_count or 0),
+                    int(accepted_count or 0),
+                    int(rejected_count or 0),
+                ),
+            )
+            await db.commit()
+
+    async def daily_counter_get(self, name: str, day: str | None = None) -> int:
+        """Read a UTC-daily integer counter stored in settings."""
+        key = f"daily:{name}:{day or date.today().isoformat()}"
+        raw = await self.get_setting(key)
+        try:
+            return max(0, int(raw)) if raw else 0
+        except (TypeError, ValueError):
+            return 0
+
+    async def daily_counter_increment(
+        self, name: str, amount: int = 1, day: str | None = None
+    ) -> int:
+        """Atomically increment a UTC-daily integer counter in settings."""
+        key = f"daily:{name}:{day or date.today().isoformat()}"
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT value FROM settings WHERE key = ?", (key,)
+            ) as cursor:
+                row = await cursor.fetchone()
+            try:
+                current = max(0, int(row[0])) if row and row[0] else 0
+            except (TypeError, ValueError):
+                current = 0
+            updated = current + int(amount)
+            await db.execute(
+                """INSERT INTO settings (key, value, updated_at)
+                   VALUES (?, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(key) DO UPDATE SET
+                       value = excluded.value,
+                       updated_at = CURRENT_TIMESTAMP""",
+                (key, str(updated)),
+            )
+            await db.commit()
+            return updated
+
+    async def count_companies_created_today(self) -> int:
+        """Number of companies added since UTC midnight (for overnight research targets)."""
+        today = date.today().isoformat()
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT COUNT(*) FROM companies WHERE substr(created_at, 1, 10) = ?",
+                (today,),
+            ) as cursor:
+                row = await cursor.fetchone()
+                return int(row[0] or 0) if row else 0
 

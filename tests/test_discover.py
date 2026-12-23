@@ -1586,7 +1586,9 @@ def test_new_junk_filters_keep_employer_sites(domain):
 def test_new_junk_filters_reject_aggregators(domain):
     from sellbird.agents.scout import Scout
     assert D.is_junk(domain)
-    assert Scout._is_noise_domain(None, domain)
+    scout = Scout.__new__(Scout)
+    scout._seen_domains = set()
+    assert not scout._is_candidate_domain(domain)
 
 
 @pytest.mark.asyncio

@@ -418,12 +418,17 @@ async def test_scout_search_web_uses_tinyfish_backend():
     scout.env.tinyfish_api_key = "tf_key"
     called = []
 
+    async def empty_ddg(query):
+        called.append(("ddg", query))
+        return []
+
     async def fake_tinyfish(query, key):
         called.append(("tinyfish", query, key))
         return [("https://summit.example", "Roofing in Denver")]
 
+    scout._search_duckduckgo = empty_ddg
     scout._search_tinyfish = fake_tinyfish
     results = await scout._web_search("Denver roofers")
-    assert called == [("tinyfish", "Denver roofers", "tf_key")]
+    assert called == [("ddg", "Denver roofers"), ("tinyfish", "Denver roofers", "tf_key")]
     assert len(results) == 1
     assert results[0][0] == "https://summit.example"

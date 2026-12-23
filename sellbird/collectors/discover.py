@@ -55,9 +55,10 @@ JUNK_DOMAIN_PATTERNS = tuple(re.compile(p, re.I) for p in (
     r"(^|\.)(yelp|yellowpages|superpages|manta|bbb|angi|angieslist|homeadvisor)\.",
     r"(^|\.)(thumbtack|houzz|porch|buildzoom|networx|modernize|nextdoor)\.",
     r"(^|\.)(facebook|instagram|twitter|x|linkedin|youtube|tiktok|pinterest)\.",
-    r"(^|\.)(meetup|eventbrite)\.",
-    r"(^|\.)(indeed|glassdoor|ziprecruiter|craigslist|zillow|realtor)\.",
+    r"(^|\.)(meetup|eventbrite|youtu\.be|goo\.gl|bit\.ly|t\.co)(\.|$)",
+    r"(^|\.)(indeed|glassdoor|ziprecruiter|monster|craigslist|zillow|realtor|himalayas)\.",
     r"(^|\.)(mapquest|foursquare|tripadvisor|trustpilot|birdeye|expertise)\.",
+    r"(^|\.)(g2|capterra|clutch|getapp|apollo)\.",
     r"(directory|listings?|find-?a-|top\d+|best-?of)\.",
     # Job boards, directories, and marketplaces.
     r"(^|\.)(naukri|jobrapido|jobsora|empleos|shine|foundit|timesjobs|freelancer|upwork)\.",
@@ -67,17 +68,17 @@ JUNK_DOMAIN_PATTERNS = tuple(re.compile(p, re.I) for p in (
     # hobby communities & model repositories — never a prospect
     r"(^|\.)(boardgamegeek|team-bhp|hackaday|instructables|thingiverse|printables|cults3d|thangs|grabcad)\.",
     # media & reference
-    r"(^|\.)(wikipedia|reddit|quora|medium|substack|forbes|inc|entrepreneur)\.",
+    r"(^|\.)(wikipedia|reddit|quora|medium|substack|blogspot|forbes|inc|entrepreneur)\.",
     r"(news|magazine|journal|gazette|tribune|herald)\.(com|org|net)$",
     # institutional
     r"\.(edu|gov|mil)$",
     r"(hospital|healthsystem|medicalcenter)\.",
     r"health\.org$",
     # startup databases, launch sites and tech press (the YC preset's noise)
-    r"(^|\.)(ycombinator|workatastartup|startupschool|yclist|ycdb|seedtable)\.",
-    r"(^|\.)(crunchbase|techcrunch|wellfound|angel|tracxn|pitchbook)\.",
+    r"(^|\.)(ycombinator|workatastartup|startupschool|yclist|ycdb|seedtable|startups)\.",
+    r"(^|\.)(crunchbase|techcrunch|wellfound|angel|tracxn|pitchbook|privateequitylist)\.",
     r"(^|\.)(cbinsights|producthunt|f6s|dealroom|growjo|owler|zoominfo)\.",
-    r"(^|\.)github\.com$",
+    r"(^|\.)(github|gitlab|stackoverflow)\.com$",
     # hosted job boards: the company is whoever's board it is, not the host
     r"(^|\.)(job-)?boards\.(eu\.)?greenhouse\.io$",
     r"(^|\.)jobs\.(eu\.)?lever\.co$",
@@ -262,7 +263,31 @@ def business_name(title: str, domain: str) -> str:
     return name_from_domain(domain) if stem else title
 
 
-def is_junk(domain: str, name: str = "") -> bool:
+# URL paths that belong to articles, listicles, press releases, or directories
+# rather than a target business's own homepage/product pages.
+NON_COMPANY_URL_PATTERNS = tuple(re.compile(p, re.I) for p in (
+    r"/(?:blog|insights|articles?|news|news-releases?|press-releases?|lists?|list)/",
+    r"/(?:top-\d+|best-[a-z0-9-]+|investors|companies|directory|directories|reviews|compare)/",
+    r"/(?:top-\d+-[a-z0-9-]+|best-[a-z0-9-]+(?:firms?|companies|agencies|advisors?|tools?|software|startups?))(?:[/?#]|$)",
+    r"/(?:tag|category|categories|author|wiki)/",
+))
+
+
+def is_non_company_url(url: str) -> bool:
+    """True when a search result URL is an article, listicle, press release,
+    or directory listing rather than a company's own site."""
+    if not url:
+        return False
+    try:
+        path = urlparse(url if "://" in url else f"https://{url}").path or ""
+    except Exception:
+        return False
+    if not path or path == "/":
+        return False
+    return any(p.search(path) for p in NON_COMPANY_URL_PATTERNS)
+
+
+def is_junk(domain: str, name: str = "", url: str = "") -> bool:
     """True when this row would pollute the database rather than fill it."""
     if domain:
         if any(p.search(domain) for p in JUNK_DOMAIN_PATTERNS):
@@ -271,6 +296,8 @@ def is_junk(domain: str, name: str = "") -> bool:
         if "." not in domain or re.fullmatch(r"[\d.]+", domain):
             return True
     if name and any(p.search(name) for p in JUNK_NAME_PATTERNS):
+        return True
+    if url and is_non_company_url(url):
         return True
     return False
 
@@ -1554,6 +1581,8 @@ class DiscoveryReport:
     excluded: int = 0
     new_companies: int = 0
     known_companies: int = 0
+    screened_out: int = 0
+    rejected_by_type: dict[str, int] = field(default_factory=dict)
     observations: int = 0
     run_id: str = ""
     errors: list[str] = field(default_factory=list)
@@ -1568,6 +1597,8 @@ class DiscoveryReport:
             "actual_cost": round(self.actual_cost, 4),
             "found": self.found, "junk": self.junk,
             "excluded": self.excluded,
+            "screened_out": self.screened_out,
+            "rejected_by_type": dict(self.rejected_by_type),
             "new_companies": self.new_companies,
             "known_companies": self.known_companies,
             "observations": self.observations,
@@ -1730,6 +1761,7 @@ async def run_discovery(
     queries: list[DiscoveryQuery] | None = None,
     max_spend: float = 1.0,
     dry_run: bool = False,
+    brain=None,
 ) -> DiscoveryReport:
     """Discover businesses and record what was learned about them.
 
@@ -1789,6 +1821,14 @@ async def run_discovery(
     # re-reading it a few hundred times would turn a config lookup into I/O
     # inside the hot loop.
     do_not_contact = live_do_not_contact(config)
+    use_screening = brain is not None and provider.kind == "serp"
+    icp_hash = ""
+    site_cache: dict[str, dict] = {}
+    challenged_hosts: set[str] = set()
+    if use_screening:
+        from sellbird.collectors.qualify import qualify_company
+        from sellbird.collectors.query_planner import icp_fingerprint
+        icp_hash = icp_fingerprint(config)
 
     # Each business's base facts are written once per run; its ranks once per
     # (business, keyword), and again only if a repeat search ranks it better.
@@ -1841,7 +1881,7 @@ async def run_discovery(
                         # Judged on the host as found first: jobs.lever.co
                         # stripped would be lever.co, a vendor, not junk.
                         biz.domain = company_host(biz.domain)
-                    if is_junk(biz.domain, biz.raw_title or biz.name):
+                    if is_junk(biz.domain, biz.raw_title or biz.name, biz.source_url):
                         report.junk += 1
                         continue
                     # Before the upsert, so a forbidden company never becomes a
@@ -1857,6 +1897,40 @@ async def run_discovery(
                         continue
                     first = ident not in seen
                     if first:
+                        if use_screening and biz.domain and not await state.get_company_by_domain(biz.domain):
+                            cached = await state.get_discovery_evaluation(biz.domain, icp_hash)
+                            if cached and cached.get("verdict") == "reject":
+                                report.screened_out += 1
+                                bkt = cached.get("company_type") or "other"
+                                report.rejected_by_type[bkt] = report.rejected_by_type.get(bkt, 0) + 1
+                                seen.add(ident)
+                                continue
+                            if cached is None:
+                                qual = await qualify_company(
+                                    brain, biz.domain, config,
+                                    source_url=biz.source_url,
+                                    site_cache=site_cache,
+                                    challenged_hosts=challenged_hosts,
+                                )
+                                if qual.verdict in ("accept", "reject"):
+                                    await state.record_discovery_evaluation(
+                                        domain=biz.domain, icp_hash=icp_hash,
+                                        verdict=qual.verdict, company_type=qual.company_type,
+                                        estimated_size=qual.estimated_size,
+                                        fit_score=qual.fit_score, reason=qual.reason,
+                                        source_url=biz.source_url,
+                                    )
+                                if qual.verdict == "reject":
+                                    report.screened_out += 1
+                                    bkt = qual.company_type or "other"
+                                    report.rejected_by_type[bkt] = report.rejected_by_type.get(bkt, 0) + 1
+                                    seen.add(ident)
+                                    continue
+                                if qual.verdict == "accept":
+                                    if qual.actual_industry:
+                                        biz.category = qual.actual_industry
+                                    if qual.dossier and qual.dossier.name:
+                                        biz.name = qual.dossier.name
                         seen.add(ident)
                         company_id, is_new = await _upsert(state, biz, query)
                         if is_new:

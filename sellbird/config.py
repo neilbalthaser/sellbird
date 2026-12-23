@@ -70,6 +70,10 @@ class ICPConfig(BaseModel):
     company_size: str
     titles: list[str]
     geography: list[str]
+    # Inferred / behavioral buyer must-haves (e.g., "founder does their own sales").
+    criteria: list[str] = []
+    # Explicit company types or categories to exclude (e.g., "M&A advisory", "PE/VC funds").
+    exclusions: list[str] = []
     # Role keywords that indicate a company is in-market right now (a company
     # hiring a "Head of Growth" is buying growth tooling). Empty → falls back
     # to `titles`. Used for careers-page scanning and job-board discovery.
@@ -84,6 +88,12 @@ class ICPConfig(BaseModel):
     # Each variant runs in every city alongside the industry itself, so the
     # estimate grows with it. Empty → each industry is its own one search.
     keyword_variants: dict[str, list[str]] = {}
+
+
+def company_size_upper(text: str) -> int | None:
+    """Upper numeric employee bound from a free-text size string like '1-5 employees'."""
+    nums = [int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", text or "")]
+    return max(nums) if nums else None
 
 
 class WarmupConfig(BaseModel):
@@ -652,6 +662,9 @@ class QuietHoursConfig(BaseModel):
     start: str = "22:00"
     end: str = "07:00"
     timezone: str = "America/New_York"
+    # None = auto (True on local Sal AI, False on cloud plans).
+    # Research-only overnight: never drafts or adds new sending.
+    research_overnight: bool | None = None
 
     @field_validator("start", "end")
     @classmethod
@@ -680,6 +693,9 @@ class UsageConfig(BaseModel):
     max_daily_claude_percent: float = 80.0
     heartbeat_interval_minutes: int = 15
     quiet_hours: QuietHoursConfig = QuietHoursConfig()
+    # Daily safety caps on paid failover search and email verification.
+    max_daily_serper_searches: int = 50
+    max_daily_email_checks: int = 50
 
     @field_validator("max_daily_claude_percent")
     @classmethod
@@ -694,6 +710,54 @@ class UsageConfig(BaseModel):
         if v < 1:
             raise ValueError("heartbeat_interval_minutes must be at least 1")
         return v
+
+    @field_validator("max_daily_serper_searches", "max_daily_email_checks")
+    @classmethod
+    def _valid_daily_cap(cls, v: int) -> int:
+        if not 0 <= v <= 5000:
+            raise ValueError("daily cap must be between 0 and 5000")
+        return v
+
+
+class ScoutPolicy(BaseModel):
+    """Centralized local-vs-cloud prospecting policy.
+
+    On local Sal inference (`brain.provider == 'sal'`), tokens are free so Scout
+    researches thoroughly and can run silent overnight rounds. On paid cloud
+    subscriptions (`claude`/`codex`), Scout keeps conservative per-cycle caps.
+    """
+
+    is_local: bool = False
+    research_overnight: bool = False
+    max_queries_per_cycle: int = 3
+    max_candidates_per_cycle: int = 10
+    soft_cycle_seconds: float = 420.0
+    min_email_verify_score: int = 70
+    max_daily_serper_searches: int = 50
+    max_daily_email_checks: int = 50
+    overnight_target_companies: int = 20
+
+
+def scout_policy(config) -> ScoutPolicy:
+    """Resolve the active ScoutPolicy from config in one place."""
+    brain = getattr(config, "brain", None)
+    provider = str(getattr(brain, "provider", "claude") or "claude").strip().lower()
+    is_local = provider == "sal"
+    usage = getattr(config, "usage", None)
+    qh = getattr(usage, "quiet_hours", None)
+    explicit_overnight = getattr(qh, "research_overnight", None)
+    research_overnight = is_local if explicit_overnight is None else bool(explicit_overnight)
+    return ScoutPolicy(
+        is_local=is_local,
+        research_overnight=research_overnight,
+        max_queries_per_cycle=8 if is_local else 3,
+        max_candidates_per_cycle=25 if is_local else 10,
+        soft_cycle_seconds=420.0,
+        min_email_verify_score=70,
+        max_daily_serper_searches=int(getattr(usage, "max_daily_serper_searches", 50)),
+        max_daily_email_checks=int(getattr(usage, "max_daily_email_checks", 50)),
+        overnight_target_companies=20,
+    )
 
 
 BRAIN_PROVIDERS = ("claude", "codex", "sal")
