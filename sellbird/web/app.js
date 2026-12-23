@@ -1354,7 +1354,7 @@ async function loadDiscoverProviders() {
       '<div class="row"><span class="k">Free</span><span class="v">' +
         escHtml(p.free_tier) + '</span></div>' +
       (p.needs_key
-        ? '<div class="prov-key-box" onclick="event.stopPropagation()" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">' +
+        ? '<div class="prov-key-box" onclick="event.stopPropagation()" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">' +
             '<a class="btn btn-secondary btn-sm" href="' + safeHref(p.signup_url) + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">Get API key &#8599;</a>' +
             (p.configured
@@ -1685,7 +1685,7 @@ async function runCohort() {
     return;
   }
 
-  let html = '<div style="border-top:1px solid var(--border);margin-top:20px;padding-top:20px">' +
+  let html = '<div style="border-top:1px solid var(--line);margin-top:20px;padding-top:20px">' +
     '<div class="cohort-size">' + data.size + '</div>' +
     '<div class="muted" style="font-size:13px;margin-top:2px">compan' +
       (data.size === 1 ? 'y matches' : 'ies match') + ' this cohort right now</div>';

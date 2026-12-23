@@ -279,6 +279,79 @@ def test_brand_rendering_defaults_and_custom_app_name(monkeypatch):
     assert '<span class="logo-text">Acme\\1&lt;Outreach&gt;&amp;&quot;1&quot;\\g&lt;0&gt;</span>' in escaped_html
 
 
+def test_ui_theme_and_host_display_fonts(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    import sellbird
+    from sellbird import brand, dashboard
+
+    raw_html = (Path(sellbird.__file__).resolve().parent / "web" / "index.html").read_text(encoding="utf-8")
+
+    # Unset -> standalone default untouched
+    monkeypatch.delenv("SELLBIRD_THEME", raising=False)
+    monkeypatch.delenv("SELLBIRD_FONT_DIR", raising=False)
+    monkeypatch.delenv("SELLBIRD_DISPLAY_FONTS", raising=False)
+    assert brand.ui_theme() == ""
+    assert brand.host_display_fonts() == {}
+    plain = brand.render_branded_html(raw_html)
+    assert "data-ui-theme=" not in plain
+    assert "/static/themes/" not in plain
+    assert "host-display-fonts" not in plain
+
+    # Invalid / path-traversal theme names are rejected silently
+    for bad in ("../app", "nonexistent", "editorial.css", "EDITORIAL/../../x"):
+        monkeypatch.setenv("SELLBIRD_THEME", bad)
+        assert brand.ui_theme() == ""
+
+    # Valid bundled theme injects attribute + stylesheet link
+    monkeypatch.setenv("SELLBIRD_THEME", "editorial")
+    assert brand.ui_theme() == "editorial"
+    themed = brand.render_branded_html(raw_html)
+    assert '<html lang="en" data-ui-theme="editorial">' in themed
+    assert '<link rel="stylesheet" href="/static/themes/editorial.css">' in themed
+
+    # Host display fonts: valid slots served, traversal/disallowed extensions rejected
+    font_dir = tmp_path / "fonts"
+    font_dir.mkdir()
+    outside = tmp_path / "escape.ttf"
+    outside.write_bytes(b"OUTSIDE")
+    (font_dir / "serif-light.ttf").write_bytes(b"TTF-LIGHT")
+    (font_dir / "serif-regular.ttf").write_bytes(b"TTF-REG")
+    (font_dir / "bad.py").write_bytes(b"print(1)")
+
+    monkeypatch.setenv("SELLBIRD_FONT_DIR", str(font_dir))
+    monkeypatch.setenv(
+        "SELLBIRD_DISPLAY_FONTS",
+        "light:serif-light.ttf,regular:../escape.ttf,italic:bad.py",
+    )
+    resolved = brand.host_display_fonts()
+    assert list(resolved.keys()) == ["light"]
+    assert resolved["light"][0] == (font_dir / "serif-light.ttf").resolve()
+
+    html_with_fonts = brand.render_branded_html(raw_html)
+    assert "font-family:'HostDisplay'" in html_with_fonts
+    assert "/static/host-font/light" in html_with_fonts
+    assert "/static/host-font/regular" not in html_with_fonts
+
+    # Serve theme, vendored OFL woff2 fonts, and host-font slot via loopback FastAPI routes
+    client = TestClient(dashboard.app, base_url="http://127.0.0.1:5555")
+    r_css = client.get("/static/themes/editorial.css")
+    assert r_css.status_code == 200 and "text/css" in r_css.headers["content-type"]
+    for woff in (
+        "/static/fonts/google-sans.woff2",
+        "/static/fonts/google-sans-italic.woff2",
+        "/static/fonts/jetbrains-mono-regular.woff2",
+        "/static/fonts/jetbrains-mono-medium.woff2",
+    ):
+        r_font = client.get(woff)
+        assert r_font.status_code == 200 and r_font.headers["content-type"] == "font/woff2"
+
+    r_host = client.get("/static/host-font/light")
+    assert r_host.status_code == 200 and r_host.content == b"TTF-LIGHT"
+    assert r_host.headers["content-type"] == "font/ttf"
+    assert client.get("/static/host-font/regular").status_code == 404
+    assert client.get("/static/host-font/evil").status_code == 404
+
+
 def test_app_js_escapes_hostile_app_name_in_html_builders():
     import re
     import shutil

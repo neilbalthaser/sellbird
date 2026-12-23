@@ -5540,6 +5540,18 @@ async def static_file(path: str):
     rather than fetched from a CDN — this is a local tool and it should work
     with the network off.
     """
+    if path.startswith("host-font/"):
+        slot = path[len("host-font/"):].strip().lower()
+        entry = _brand.host_display_fonts().get(slot)
+        if entry is None:
+            return PlainTextResponse("not found", status_code=404)
+        font_path, media_type, _ = entry
+        return Response(
+            font_path.read_bytes(),
+            media_type=media_type,
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+
     target = (WEB_DIR / path).resolve()
     root = WEB_DIR.resolve()
     if not target.is_file() or not target.is_relative_to(root):

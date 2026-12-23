@@ -350,6 +350,13 @@ for dist in dists:
                 if text:
                     sections.append(f"\n[{lf.name}]\n{text}\n")
 
+fonts_dir = site / "sellbird" / "web" / "fonts"
+if fonts_dir.is_dir():
+    for ofl in sorted(fonts_dir.glob("OFL-*.txt")):
+        text = ofl.read_text(encoding="utf-8", errors="replace").strip()
+        if text:
+            sections.append(f"\n---\nBundled Web Font License: {ofl.name}\n\n{text}\n")
+
 out_path.write_text("\n".join(sections), encoding="utf-8")
 print(f"    Wrote engine THIRD_PARTY_NOTICES.txt ({len(dists)} packages, {out_path.stat().st_size} bytes)")
 PYEOF
@@ -431,7 +438,20 @@ assert workspace_cli.CONTRACT_VERSION == expected_contract, f"contract mismatch:
 assert _build_info.COMMIT == expected_commit, f"commit mismatch: {_build_info.COMMIT}"
 
 # Verify package-data web assets are present inside the installed wheel
-for rel in ("web/index.html", "web/app.js", "web/app.css", "web/auth.js", "web/card.html"):
+for rel in (
+    "web/index.html",
+    "web/app.js",
+    "web/app.css",
+    "web/auth.js",
+    "web/card.html",
+    "web/themes/editorial.css",
+    "web/fonts/google-sans.woff2",
+    "web/fonts/google-sans-italic.woff2",
+    "web/fonts/jetbrains-mono-regular.woff2",
+    "web/fonts/jetbrains-mono-medium.woff2",
+    "web/fonts/OFL-GoogleSans.txt",
+    "web/fonts/OFL-JetBrainsMono.txt",
+):
     p = pkg_dir / rel
     assert p.is_file(), f"Missing packaged web asset in wheel: {p}"
 

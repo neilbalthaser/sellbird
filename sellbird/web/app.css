@@ -90,6 +90,9 @@
   --accent-soft: var(--soft);
   --good-line: transparent; --wait-line: transparent; --bad-line: transparent;
   --active-line: transparent; --note-line: transparent;
+  --thumb-bg: #FFFFFF;
+  --log-bg: #0E1114;
+  --log-fg: #C9D2D9;
   --shadow-border: 0 0 0 1px var(--line);
   --shadow-border-hover: 0 0 0 1px var(--line2);
   --btn-shadow: inset 0 0 0 1px var(--line2);
@@ -774,7 +777,7 @@ details[open] > summary::before { rotate: 45deg; }
   width: 20px;
   height: 20px;
   border-radius: 999px;
-  background: #FFFFFF;
+  background: var(--thumb-bg);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
   transform: translateX(0);
   transition: transform 140ms var(--ease-out);
@@ -1045,7 +1048,7 @@ select.form-input { padding-right: 8px; }
 .status-big .label.running { color: var(--good); }
 .status-meta { font-size: var(--fs-ui); color: var(--text-3); min-height: 20px; }
 .log-viewer {
-  background: #0E1114; color: #C9D2D9; border-radius: var(--r-md);
+  background: var(--log-bg); color: var(--log-fg); border-radius: var(--r-md);
   padding: var(--sp-4); font-family: var(--mono); font-size: 12px; line-height: 1.7;
   height: 380px; overflow-y: auto; overscroll-behavior: contain; white-space: pre-wrap;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
@@ -1473,6 +1476,9 @@ button.row { border-radius: 0; }
   --shadow-xs: 0 1px 2px rgb(21 33 42 / .06);
   --dock-shadow: 0 1px 2px rgb(21 33 42 / .06), 0 8px 24px rgb(21 33 42 / .10);
   --shadow-pop: 0 1px 2px rgb(21 33 42 / .06), 0 12px 32px rgb(21 33 42 / .14);
+  --thumb-bg: #FFFFFF;
+  --log-bg: #0E1114;
+  --log-fg: #C9D2D9;
   --shadow-border: 0 0 0 1px var(--line);
   --btn-shadow: var(--shadow-xs);
   --r-panel: 14px; --r-ctl: 8px; --r-tile: 10px;

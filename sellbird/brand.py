@@ -1,9 +1,11 @@
-"""Optional display-name customization for embedded host apps (``SELLBIRD_APP_NAME``).
+"""Optional display-name, UI theme, and host display-font customization for embedded hosts.
 
 Standalone installs default to ``"Sellbird"`` with zero behavior change. Embedding
-hosts (such as desktop agent apps) may pass ``SELLBIRD_APP_NAME`` in the child
-environment to present a host-native workspace name across the web UI and API
-status messages without modifying upstream files or injecting scripts/CSS.
+hosts (such as desktop agent apps) may pass generic environment variables in the
+child environment to customize the display name (``SELLBIRD_APP_NAME``), select a
+bundled theme preset (``SELLBIRD_THEME``), or supply host-licensed display serif
+font files (``SELLBIRD_FONT_DIR`` / ``SELLBIRD_DISPLAY_FONTS``) over loopback HTTP
+without modifying upstream files or injecting DOM/CSS across a WebView boundary.
 """
 
 from __future__ import annotations
@@ -11,9 +13,20 @@ from __future__ import annotations
 import html
 import os
 import re
+from pathlib import Path
 
 DEFAULT_APP_NAME = "Sellbird"
 _MAX_NAME_LEN = 48
+_WEB_DIR = Path(__file__).resolve().parent / "web"
+_THEMES_DIR = _WEB_DIR / "themes"
+_THEME_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_FONT_SLOTS = ("light", "regular", "italic")
+_ALLOWED_FONT_SUFFIXES = {
+    ".woff2": ("font/woff2", "woff2"),
+    ".ttf": ("font/ttf", "truetype"),
+    ".otf": ("font/otf", "opentype"),
+}
+_MAX_HOST_FONT_BYTES = 10 * 1024 * 1024  # 10 MB safety ceiling
 
 # Matches HTML tags or protected elements (code/script/style) so prose-level
 # replacement never alters URLs, attributes, filenames in <code>, or JS/CSS.
@@ -53,8 +66,104 @@ def brand_slug(name: str | None = None) -> str:
     return slug or "sellbird"
 
 
+def ui_theme() -> str:
+    """Return the validated theme preset name from ``SELLBIRD_THEME``, or ``""``."""
+    raw = os.environ.get("SELLBIRD_THEME", "").strip().lower()
+    if not raw or not _THEME_NAME_RE.match(raw):
+        return ""
+    candidate = (_THEMES_DIR / f"{raw}.css").resolve()
+    themes_root = _THEMES_DIR.resolve()
+    if not candidate.is_file() or not candidate.is_relative_to(themes_root):
+        return ""
+    return raw
+
+
+def _validate_font_file(root: Path, filename: str) -> Path | None:
+    """Resolve a single basename strictly inside ``root`` as a regular font file."""
+    cleaned = filename.strip()
+    if not cleaned or "/" in cleaned or "\\" in cleaned or cleaned in (".", ".."):
+        return None
+    target = (root / cleaned).resolve()
+    if not target.is_relative_to(root):
+        return None
+    if target.suffix.lower() not in _ALLOWED_FONT_SUFFIXES:
+        return None
+    try:
+        if not target.is_file() or target.stat().st_size > _MAX_HOST_FONT_BYTES:
+            return None
+    except OSError:
+        return None
+    return target
+
+
+def host_display_fonts() -> dict[str, tuple[Path, str, str]]:
+    """Return validated host display font files keyed by slot (``light``/``regular``/``italic``).
+
+    Reads ``SELLBIRD_FONT_DIR`` and optional ``SELLBIRD_DISPLAY_FONTS``
+    (``"light:FileA.ttf,regular:FileB.ttf,italic:FileC.ttf"``). When only
+    ``SELLBIRD_FONT_DIR`` is set, looks for generic ``display-{slot}.{woff2,ttf,otf}``
+    files inside that directory.
+    """
+    raw_dir = os.environ.get("SELLBIRD_FONT_DIR", "").strip()
+    if not raw_dir:
+        return {}
+    try:
+        root = Path(raw_dir).expanduser().resolve()
+        if not root.is_dir():
+            return {}
+    except OSError:
+        return {}
+
+    explicit: dict[str, str] = {}
+    spec = os.environ.get("SELLBIRD_DISPLAY_FONTS", "").strip()
+    if spec:
+        for entry in spec.split(","):
+            slot, sep, fname = entry.partition(":")
+            slot_key = slot.strip().lower()
+            if sep and slot_key in _FONT_SLOTS and fname.strip():
+                explicit[slot_key] = fname.strip()
+
+    resolved: dict[str, tuple[Path, str, str]] = {}
+    for slot in _FONT_SLOTS:
+        candidates = (
+            [explicit[slot]]
+            if slot in explicit
+            else [f"display-{slot}{ext}" for ext in (".woff2", ".ttf", ".otf")]
+        )
+        for fname in candidates:
+            path = _validate_font_file(root, fname)
+            if path is not None:
+                media_type, css_format = _ALLOWED_FONT_SUFFIXES[path.suffix.lower()]
+                resolved[slot] = (path, media_type, css_format)
+                break
+    return resolved
+
+
+def host_font_css() -> str:
+    """Return inline ``@font-face`` rules for validated host display fonts, or ``""``."""
+    fonts = host_display_fonts()
+    if not fonts:
+        return ""
+    slot_meta = {
+        "light": ("normal", "300"),
+        "regular": ("normal", "400"),
+        "italic": ("italic", "300"),
+    }
+    rules = []
+    for slot in _FONT_SLOTS:
+        if slot not in fonts:
+            continue
+        _, _, css_format = fonts[slot]
+        style, weight = slot_meta[slot]
+        rules.append(
+            f"@font-face{{font-family:'HostDisplay';font-style:{style};font-weight:{weight};"
+            f"font-display:swap;src:url('/static/host-font/{slot}') format('{css_format}');}}"
+        )
+    return "\n".join(rules)
+
+
 def render_branded_html(raw_html: str, name: str | None = None) -> str:
-    """Inject ``<meta name="app-display-name">`` and apply custom branding when active."""
+    """Inject metadata, optional theme/font links, and custom branding when active."""
     active = (name or app_name()).strip() or DEFAULT_APP_NAME
     escaped = html.escape(active, quote=True)
     meta_tag = f'<meta name="app-display-name" content="{escaped}">'
@@ -70,6 +179,24 @@ def render_branded_html(raw_html: str, name: str | None = None) -> str:
             out = raw_html.replace("</head>", f"{meta_tag}\n</head>", 1)
     else:
         out = raw_html
+
+    theme = ui_theme()
+    if theme:
+        out = out.replace('<html lang="en">', f'<html lang="en" data-ui-theme="{theme}">', 1)
+        theme_link = f'<link rel="stylesheet" href="/static/themes/{theme}.css">'
+        if '<link rel="stylesheet" href="/static/app.css">' in out:
+            out = out.replace(
+                '<link rel="stylesheet" href="/static/app.css">',
+                f'<link rel="stylesheet" href="/static/app.css">\n{theme_link}',
+                1,
+            )
+        else:
+            out = out.replace("</head>", f"{theme_link}\n</head>", 1)
+
+    font_rules = host_font_css()
+    if font_rules:
+        style_tag = f'<style id="host-display-fonts">\n{font_rules}\n</style>'
+        out = out.replace("</head>", f"{style_tag}\n</head>", 1)
 
     if active == DEFAULT_APP_NAME:
         return out

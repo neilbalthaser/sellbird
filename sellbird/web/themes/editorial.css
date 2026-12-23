@@ -1,0 +1,1146 @@
+/* ══════════════════════════════════════════════════════════════
+   Editorial Theme — Warm, Quiet, Borderless Tonal Hierarchy
+   Activated via SELLBIRD_THEME=editorial.
+   Standalone installs (no SELLBIRD_THEME) never load this file.
+
+   Typography:
+   - Display headlines: HostDisplay (optional host-supplied serif via
+     SELLBIRD_FONT_DIR) with Georgia fallback
+   - UI chrome & copy:  Google Sans (OFL, vendored woff2), calm 400/500 weights
+   - Data & metadata:   JetBrains Mono (OFL, vendored woff2), tabular numerals
+   ══════════════════════════════════════════════════════════════ */
+
+@font-face {
+  font-family: 'Google Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/static/fonts/google-sans.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Google Sans';
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/static/fonts/google-sans-italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/static/fonts/jetbrains-mono-regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/static/fonts/jetbrains-mono-medium.woff2') format('woff2');
+}
+
+/* ── Tokens: Light Mode ─────────────────────────────────────── */
+
+:root[data-ui-theme="editorial"] {
+  --display: 'HostDisplay', Georgia, serif;
+  --sans: 'Google Sans', -apple-system, 'Helvetica Neue', sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  /* Compact desktop inspector type scale */
+  --fs-label:   10px;
+  --fs-caption: 11px;
+  --fs-ui:      12px;
+  --fs-body:    12.5px;
+  --fs-lead:    13px;
+  --fs-h3:      13.5px;
+  --fs-h2:      15px;
+  --fs-h1:      23px;
+  --fs-kpi:     20px;
+
+  /* Radii: calm 6px/8px geometry */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 6px;
+  --r-lg: 8px;
+  --r-panel: 8px;
+  --r-ctl: 6px;
+  --r-tile: 8px;
+
+  /* Light Surfaces & Ink */
+  --paper: #F5F0E8;
+  --canvas: #F5F0E8;
+  --surface: #F1ECE3;
+  --surface-card: #FAF6F0;
+  --surface-elevated: #E8E0D4;
+  --tier1-bg: #EDE9E2;
+  --tier1-strip: #E5DFD5;
+  --tier2-bg: #F1ECE3;
+  --tier2-hover: #EEE8DE;
+  --tier2-strip: #ECE6DC;
+  --subtle: #EDE9E2;
+  --surface-2: #EDE9E2;
+  --surface-3: #E5DFD5;
+  --hover: rgba(26, 20, 20, 0.048);
+  --chip: #EDE9E2;
+  --track: #E5DFD5;
+  --line: #D4CBC0;
+  --line2: #D4CBC0;
+  --line-strong: #D4CBC0;
+  --field-edge: #D4CBC0;
+
+  --fg: #1A1414;
+  --fg2: #4A3F35;
+  --fg3: #6B5E52;
+  --text: #1A1414;
+  --text-2: #4A3F35;
+  --text-3: #6B5E52;
+  --bg: #F5F0E8;
+
+  /* Identity & Semantic Tokens */
+  --accent: #8B2E3C;
+  --accent-h: #6B1F2A;
+  --accent-hover: #6B1F2A;
+  --on: #FAF6F0;
+  --accent-text: #FAF6F0;
+  --soft: rgba(139, 46, 60, 0.10);
+  --accent-soft: rgba(139, 46, 60, 0.10);
+  --accent-line: rgba(139, 46, 60, 0.24);
+  --chart-muted: rgba(139, 46, 60, 0.28);
+  --link: #6B1F2A;
+  --seg-active-bg: rgba(26, 20, 20, 0.10);
+  --seg-active-fg: #8B2E3C;
+  --selection-bg: rgba(26, 20, 20, 0.12);
+  --socket-bg: rgba(26, 20, 20, 0.12);
+  --toggle-off: rgba(26, 20, 20, 0.18);
+  --thumb-bg: #FAF6F0;
+
+  --good: #4A7A5E;
+  --good-solid: #4A7A5E;
+  --good-bg: rgba(74, 122, 94, 0.12);
+  --good-line: transparent;
+
+  --wait: #9E5C24;
+  --wait-solid: #9E5C24;
+  --wait-bg: rgba(158, 92, 36, 0.12);
+  --wait-line: transparent;
+
+  --bad: #8B2222;
+  --bad-solid: #8B2222;
+  --bad-bg: rgba(139, 34, 34, 0.11);
+  --bad-line: transparent;
+
+  --active: #8B2E3C;
+  --active-bg: rgba(139, 46, 60, 0.10);
+  --active-line: transparent;
+
+  --note: #6B4A7A;
+  --note-bg: rgba(107, 74, 122, 0.12);
+  --note-line: transparent;
+
+  --highlight: #C8853C;
+
+  /* Code & Log Viewer */
+  --code-bg: rgba(237, 230, 218, 0.60);
+  --code-fg: #1A1414;
+  --log-bg: rgba(237, 230, 218, 0.60);
+  --log-fg: #1A1414;
+
+  /* Chart Series (harmonized semantic & file tokens) */
+  --c1: #8B2E3C;
+  --c2: #9E5C24;
+  --c3: #4A7A5E;
+  --c4: #6B4A7A;
+  --s1: #8B2E3C;
+  --s2: #9E5C24;
+  --s3: #4A7A5E;
+  --s4: #1F3D5C;
+  --s7: #6B4A7A;
+
+  /* Dock & Popover Surfaces */
+  --dock-bg: rgba(250, 246, 240, 0.90);
+  --dock-border: #D4CBC0;
+  --shadow-xs: none;
+  --btn-shadow: none;
+  --shadow-border: none;
+  --shadow-border-hover: none;
+  --dock-shadow: 0 8px 24px rgba(26, 20, 20, 0.10);
+  --shadow-pop: 0 12px 32px rgba(26, 20, 20, 0.14);
+  color-scheme: light;
+}
+
+/* ── Tokens: Dark Mode ──────────────────────────────────────── */
+
+:root[data-ui-theme="editorial"][data-theme="dark"] {
+  --paper: #140F10;
+  --canvas: #140F10;
+  --surface: #1A1516;
+  --surface-card: #2A2020;
+  --surface-elevated: #332929;
+  --tier1-bg: rgba(232, 224, 212, 0.04);
+  --tier1-strip: #261F20;
+  --tier2-bg: #1A1516;
+  --tier2-hover: #1D1718;
+  --tier2-strip: #201A1B;
+  --subtle: rgba(232, 224, 212, 0.04);
+  --surface-2: rgba(232, 224, 212, 0.04);
+  --surface-3: #261F20;
+  --hover: rgba(232, 224, 212, 0.048);
+  --chip: rgba(232, 224, 212, 0.06);
+  --track: #261F20;
+  --line: #3A3028;
+  --line2: #3A3028;
+  --line-strong: #3A3028;
+  --field-edge: #3A3028;
+
+  --fg: #E8E0D4;
+  --fg2: #8A7E72;
+  --fg3: #6B6058;
+  --text: #E8E0D4;
+  --text-2: #8A7E72;
+  --text-3: #6B6058;
+  --bg: #140F10;
+
+  --accent: #8B2E3C;
+  --accent-h: #6B1F2A;
+  --accent-hover: #6B1F2A;
+  --on: #E8E0D4;
+  --accent-text: #E8E0D4;
+  --soft: rgba(139, 46, 60, 0.16);
+  --accent-soft: rgba(139, 46, 60, 0.16);
+  --accent-line: rgba(139, 46, 60, 0.34);
+  --chart-muted: rgba(139, 46, 60, 0.36);
+  --link: #B87430;
+  --seg-active-bg: #8B2E3C;
+  --seg-active-fg: #E8E0D4;
+  --selection-bg: rgba(232, 224, 212, 0.18);
+  --socket-bg: rgba(232, 224, 212, 0.12);
+  --toggle-off: rgba(232, 224, 212, 0.18);
+  --thumb-bg: #FAF6F0;
+
+  --good: #70B888;
+  --good-solid: #4A7A5E;
+  --good-bg: rgba(74, 122, 94, 0.16);
+  --good-line: transparent;
+
+  --wait: #C8853C;
+  --wait-solid: #9E5C24;
+  --wait-bg: rgba(158, 92, 36, 0.16);
+  --wait-line: transparent;
+
+  --bad: #C47070;
+  --bad-solid: #8B2222;
+  --bad-bg: rgba(139, 34, 34, 0.18);
+  --bad-line: transparent;
+
+  --active: #C47070;
+  --active-bg: rgba(139, 46, 60, 0.16);
+  --active-line: transparent;
+
+  --note: #A064C8;
+  --note-bg: rgba(107, 74, 122, 0.18);
+  --note-line: transparent;
+
+  --code-bg: #262018;
+  --code-fg: #E2D8CC;
+  --log-bg: #262018;
+  --log-fg: #E2D8CC;
+
+  --c1: #C47070;
+  --c2: #C8853C;
+  --c3: #70B888;
+  --c4: #A064C8;
+  --s1: #C47070;
+  --s2: #C8853C;
+  --s3: #70B888;
+  --s4: #70A8D0;
+  --s7: #A064C8;
+
+  --dock-bg: rgba(26, 20, 20, 0.86);
+  --dock-border: rgba(232, 224, 212, 0.12);
+  --dock-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.60);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-ui-theme="editorial"]:not([data-theme="light"]) {
+    --paper: #140F10;
+    --canvas: #140F10;
+    --surface: #1A1516;
+    --surface-card: #2A2020;
+    --surface-elevated: #332929;
+    --tier1-bg: rgba(232, 224, 212, 0.04);
+    --tier1-strip: #261F20;
+    --tier2-bg: #1A1516;
+    --tier2-hover: #1D1718;
+    --tier2-strip: #201A1B;
+    --subtle: rgba(232, 224, 212, 0.04);
+    --surface-2: rgba(232, 224, 212, 0.04);
+    --surface-3: #261F20;
+    --hover: rgba(232, 224, 212, 0.048);
+    --chip: rgba(232, 224, 212, 0.06);
+    --track: #261F20;
+    --line: #3A3028;
+    --line2: #3A3028;
+    --line-strong: #3A3028;
+    --field-edge: #3A3028;
+
+    --fg: #E8E0D4;
+    --fg2: #8A7E72;
+    --fg3: #6B6058;
+    --text: #E8E0D4;
+    --text-2: #8A7E72;
+    --text-3: #6B6058;
+    --bg: #140F10;
+
+    --accent: #8B2E3C;
+    --accent-h: #6B1F2A;
+    --accent-hover: #6B1F2A;
+    --on: #E8E0D4;
+    --accent-text: #E8E0D4;
+    --soft: rgba(139, 46, 60, 0.16);
+    --accent-soft: rgba(139, 46, 60, 0.16);
+    --accent-line: rgba(139, 46, 60, 0.34);
+    --chart-muted: rgba(139, 46, 60, 0.36);
+    --link: #B87430;
+    --seg-active-bg: #8B2E3C;
+    --seg-active-fg: #E8E0D4;
+    --selection-bg: rgba(232, 224, 212, 0.18);
+    --socket-bg: rgba(232, 224, 212, 0.12);
+    --toggle-off: rgba(232, 224, 212, 0.18);
+    --thumb-bg: #FAF6F0;
+
+    --good: #70B888;
+    --good-solid: #4A7A5E;
+    --good-bg: rgba(74, 122, 94, 0.16);
+    --good-line: transparent;
+
+    --wait: #C8853C;
+    --wait-solid: #9E5C24;
+    --wait-bg: rgba(158, 92, 36, 0.16);
+    --wait-line: transparent;
+
+    --bad: #C47070;
+    --bad-solid: #8B2222;
+    --bad-bg: rgba(139, 34, 34, 0.18);
+    --bad-line: transparent;
+
+    --active: #C47070;
+    --active-bg: rgba(139, 46, 60, 0.16);
+    --active-line: transparent;
+
+    --note: #A064C8;
+    --note-bg: rgba(107, 74, 122, 0.18);
+    --note-line: transparent;
+
+    --code-bg: #262018;
+    --code-fg: #E2D8CC;
+    --log-bg: #262018;
+    --log-fg: #E2D8CC;
+
+    --c1: #C47070;
+    --c2: #C8853C;
+    --c3: #70B888;
+    --c4: #A064C8;
+    --s1: #C47070;
+    --s2: #C8853C;
+    --s3: #70B888;
+    --s4: #70A8D0;
+    --s7: #A064C8;
+
+    --dock-bg: rgba(26, 20, 20, 0.86);
+    --dock-border: rgba(232, 224, 212, 0.12);
+    --dock-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.60);
+    color-scheme: dark;
+  }
+}
+
+/* ── Embedded Chrome Suppression ────────────────────────────── */
+
+:root[data-ui-theme="editorial"] .brandrow,
+:root[data-ui-theme="editorial"] .row:has(.theme-switch) {
+  display: none;
+}
+
+/* ── Base Typography & Links ────────────────────────────────── */
+
+:root[data-ui-theme="editorial"] ::selection {
+  background: var(--selection-bg);
+  color: var(--fg);
+}
+
+:root[data-ui-theme="editorial"] body {
+  font-family: var(--sans);
+  font-size: var(--fs-body);
+  font-weight: 400;
+  line-height: 1.55;
+  background: var(--paper);
+  color: var(--fg);
+}
+
+:root[data-ui-theme="editorial"] a {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
+}
+@media (hover: hover) {
+  :root[data-ui-theme="editorial"] a:hover {
+    text-decoration-color: var(--link);
+  }
+}
+:root[data-ui-theme="editorial"] a.stat.link,
+:root[data-ui-theme="editorial"] a.rowmain,
+:root[data-ui-theme="editorial"] a.btn,
+:root[data-ui-theme="editorial"] a.lookfor,
+:root[data-ui-theme="editorial"] .su-index a {
+  color: inherit;
+  text-decoration: none;
+}
+
+:root[data-ui-theme="editorial"] code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  box-shadow: none;
+  border-radius: var(--r-xs);
+  padding: 1px 5px;
+}
+
+:root[data-ui-theme="editorial"] pre,
+:root[data-ui-theme="editorial"] .code-block,
+:root[data-ui-theme="editorial"] .log-viewer {
+  background: var(--code-bg);
+  color: var(--code-fg);
+  border-radius: var(--r-panel);
+  box-shadow: none;
+  border: 0;
+}
+
+/* ── Page Container & Spatial Rhythm ────────────────────────── */
+
+:root[data-ui-theme="editorial"] .inner {
+  max-width: 1120px;
+  padding: 14px 20px 28px;
+}
+
+/* ── Display Hero Headlines (HostDisplay serif) ─────────────── */
+
+:root[data-ui-theme="editorial"] .section-head {
+  margin-bottom: 22px;
+}
+:root[data-ui-theme="editorial"] .section-head h1,
+:root[data-ui-theme="editorial"] .person-head h1,
+:root[data-ui-theme="editorial"] .empty .title {
+  font-family: var(--display);
+  font-size: var(--fs-h1);
+  font-weight: 300;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+:root[data-ui-theme="editorial"] .section-head.has-answer h1,
+:root[data-ui-theme="editorial"] :is(#today, #outbox, #leads, #prospects, #calendar, #numbers, #setup, #stat) > .section-head h1 {
+  font-family: var(--sans);
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--fg3);
+}
+:root[data-ui-theme="editorial"] .section-head p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg2);
+  margin-top: 5px;
+}
+:root[data-ui-theme="editorial"] .section-head p.answer {
+  font-family: var(--display);
+  font-size: var(--fs-h1);
+  font-weight: 300;
+  line-height: 1.24;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  margin-top: 5px;
+  min-height: 56px;
+}
+:root[data-ui-theme="editorial"] .answer .agent-name {
+  color: var(--fg);
+  font-weight: 400;
+}
+@container app (max-width: 560px) {
+  :root[data-ui-theme="editorial"] .section-head p.answer,
+  :root[data-ui-theme="editorial"] .section-head h1,
+  :root[data-ui-theme="editorial"] .person-head h1 {
+    font-size: 20px;
+    line-height: 1.24;
+  }
+}
+
+/* ── Mono = Data (KPIs, Counts, Timestamps, Metrics) ────────── */
+
+:root[data-ui-theme="editorial"] .stat b.v,
+:root[data-ui-theme="editorial"] .hero b,
+:root[data-ui-theme="editorial"] .stage b,
+:root[data-ui-theme="editorial"] .stat-card .value,
+:root[data-ui-theme="editorial"] .estimate-box .amount,
+:root[data-ui-theme="editorial"] .cohort-size,
+:root[data-ui-theme="editorial"] .modal-stats .v,
+:root[data-ui-theme="editorial"] .legend-val,
+:root[data-ui-theme="editorial"] .fhead b,
+:root[data-ui-theme="editorial"] .inbox-waiting b {
+  font-family: var(--mono);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-ui-theme="editorial"] .time,
+:root[data-ui-theme="editorial"] .logrow .lt,
+:root[data-ui-theme="editorial"] .tl-time,
+:root[data-ui-theme="editorial"] .te-when,
+:root[data-ui-theme="editorial"] .delta,
+:root[data-ui-theme="editorial"] .legend-pct,
+:root[data-ui-theme="editorial"] .fc,
+:root[data-ui-theme="editorial"] .sec > h2 .h-right .count,
+:root[data-ui-theme="editorial"] .nav-count,
+:root[data-ui-theme="editorial"] .wk-d b,
+:root[data-ui-theme="editorial"] .wk-hr span,
+:root[data-ui-theme="editorial"] .mnum,
+:root[data-ui-theme="editorial"] .chart .tick,
+:root[data-ui-theme="editorial"] td.num,
+:root[data-ui-theme="editorial"] .step-detail,
+:root[data-ui-theme="editorial"] .setup-pct,
+:root[data-ui-theme="editorial"] .run .when,
+:root[data-ui-theme="editorial"] .run .stats,
+:root[data-ui-theme="editorial"] .inbox-meter .line,
+:root[data-ui-theme="editorial"] .facts b {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Borderless 3-Tier Surface Architecture ─────────────────── */
+
+:root[data-ui-theme="editorial"] .secs {
+  gap: 28px;
+}
+
+/* Sections sit directly on canvas; heading is Sal's 10px uppercase tracked label */
+:root[data-ui-theme="editorial"] .sec {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  gap: 0;
+}
+:root[data-ui-theme="editorial"] .sec > h2,
+:root[data-ui-theme="editorial"] .sec > h2:not(:first-child),
+:root[data-ui-theme="editorial"] .subhead,
+:root[data-ui-theme="editorial"] .suite-g h2 {
+  min-height: auto;
+  padding: 0 2px;
+  margin: 0 0 10px;
+  border: 0;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 400;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--fg3);
+}
+:root[data-ui-theme="editorial"] .sec > h2:not(:first-child),
+:root[data-ui-theme="editorial"] .subhead {
+  margin-top: 28px;
+}
+:root[data-ui-theme="editorial"] .subhead:first-child {
+  margin-top: 0;
+}
+:root[data-ui-theme="editorial"] .section > .subhead:has(+ .card) {
+  min-height: auto;
+  margin: 28px 0 10px;
+  padding: 0 2px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+:root[data-ui-theme="editorial"] .section > .subhead + .card {
+  border-radius: var(--r-panel);
+  border: 0;
+}
+:root[data-ui-theme="editorial"] .sec > h2 a,
+:root[data-ui-theme="editorial"] .sec > h2 .hint,
+:root[data-ui-theme="editorial"] .sec > h2 .h-right {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--fg3);
+  text-decoration: none;
+}
+:root[data-ui-theme="editorial"] .sec > h2 a:hover {
+  color: var(--fg);
+}
+
+/* Tier 1 Focus Surfaces: Needs you, open drafts, alerts, next setup step */
+:root[data-ui-theme="editorial"] .sec.attn > .w,
+:root[data-ui-theme="editorial"] #today-needs > .w,
+:root[data-ui-theme="editorial"] #outbox-desk .sec > .w {
+  background: var(--tier1-bg);
+  border: 0;
+  border-radius: var(--r-panel);
+  overflow: hidden;
+}
+:root[data-ui-theme="editorial"] .draft {
+  border-top: 0;
+}
+:root[data-ui-theme="editorial"] .draft + .draft {
+  margin-top: 8px;
+}
+:root[data-ui-theme="editorial"] .draft > .draft-in {
+  position: relative;
+  border-radius: var(--r-panel);
+  background: var(--tier1-bg);
+  overflow: hidden;
+}
+:root[data-ui-theme="editorial"] .draft > .draft-in::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 2.5px;
+  border-radius: 1.5px;
+  background: var(--accent);
+}
+:root[data-ui-theme="editorial"] .draft-head {
+  padding: 12px 16px 12px 18px;
+  gap: 10px;
+}
+:root[data-ui-theme="editorial"] .draft-mail {
+  background: transparent;
+  border-top: 0;
+  padding: 4px 16px 14px 18px;
+}
+:root[data-ui-theme="editorial"] .draft-mail .body {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--fg2);
+}
+:root[data-ui-theme="editorial"] .draft-acts {
+  margin: 6px -16px -14px -18px;
+  padding: 7px 14px 7px 18px;
+  background: var(--tier1-strip);
+  gap: 4px;
+}
+
+/* Tier 2 Standing Cards & Panels: borderless secondaryCardBg */
+:root[data-ui-theme="editorial"] .card,
+:root[data-ui-theme="editorial"] .stat,
+:root[data-ui-theme="editorial"] .stat-card,
+:root[data-ui-theme="editorial"] .campaign-card,
+:root[data-ui-theme="editorial"] .convo-card,
+:root[data-ui-theme="editorial"] .desk-pane,
+:root[data-ui-theme="editorial"] .desk-list,
+:root[data-ui-theme="editorial"] .prov-card,
+:root[data-ui-theme="editorial"] .sc,
+:root[data-ui-theme="editorial"] .inbox-row,
+:root[data-ui-theme="editorial"] .sec.cal,
+:root[data-ui-theme="editorial"] .sec > .w.pad,
+:root[data-ui-theme="editorial"] .sec > .pad,
+:root[data-ui-theme="editorial"] .help-section details,
+:root[data-ui-theme="editorial"] .section > .empty,
+:root[data-ui-theme="editorial"] #companies-list > .empty,
+:root[data-ui-theme="editorial"] #prospects-table > .empty,
+:root[data-ui-theme="editorial"] #campaigns-list > .empty,
+:root[data-ui-theme="editorial"] #conversations-list > .empty,
+:root[data-ui-theme="editorial"] #activity-list > .empty {
+  background: var(--tier2-bg);
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--r-panel);
+}
+@media (hover: hover) {
+  :root[data-ui-theme="editorial"] a.stat.link:hover,
+  :root[data-ui-theme="editorial"] .inbox-row:hover,
+  :root[data-ui-theme="editorial"] .prov-card:hover {
+    background: var(--tier2-hover);
+    border-color: transparent;
+    box-shadow: none;
+  }
+}
+:root[data-ui-theme="editorial"] .prov-card.selected {
+  background: var(--tier1-bg);
+  box-shadow: inset 2.5px 0 0 var(--accent);
+}
+:root[data-ui-theme="editorial"] .card > h2,
+:root[data-ui-theme="editorial"] .card-title,
+:root[data-ui-theme="editorial"] .campaign-title h3,
+:root[data-ui-theme="editorial"] .convo-head h3,
+:root[data-ui-theme="editorial"] .settings-row h3 {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--fg);
+}
+:root[data-ui-theme="editorial"] .card-head {
+  border-bottom: 0;
+  padding: 14px 16px 6px;
+}
+
+/* KPI Tiles */
+:root[data-ui-theme="editorial"] .stats {
+  gap: 8px;
+  margin-bottom: 28px;
+}
+:root[data-ui-theme="editorial"] .stat {
+  padding: 12px 14px;
+}
+:root[data-ui-theme="editorial"] .stat > span,
+:root[data-ui-theme="editorial"] .stat .stat-l {
+  font-size: 11px;
+  color: var(--fg2);
+}
+:root[data-ui-theme="editorial"] .stat b.v {
+  font-size: 20px;
+  line-height: 24px;
+}
+
+/* Tier 3 Flat Lists & Agent Log (sit directly on canvas, hairline-free) */
+:root[data-ui-theme="editorial"] .w:not(.pad),
+:root[data-ui-theme="editorial"] .sec .w:not(.pad) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+:root[data-ui-theme="editorial"] .w:not(.pad) > .row,
+:root[data-ui-theme="editorial"] .w:not(.pad) > button.row,
+:root[data-ui-theme="editorial"] .w:not(.pad) > div > .row,
+:root[data-ui-theme="editorial"] .sec .w > .row,
+:root[data-ui-theme="editorial"] .sec .w > button.row,
+:root[data-ui-theme="editorial"] .sec .w > div > .row {
+  border-top: 0;
+  border-radius: var(--r-sm);
+  padding: 9px 10px;
+}
+:root[data-ui-theme="editorial"] .w:not(.pad) > .w-f,
+:root[data-ui-theme="editorial"] .sec .w > .w-f {
+  border-top: 0;
+  padding: 8px 10px 2px;
+  font-size: 11px;
+  color: var(--fg3);
+}
+:root[data-ui-theme="editorial"] .t {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg);
+}
+:root[data-ui-theme="editorial"] .s {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--fg2);
+}
+
+/* Activity / What your agent did log */
+:root[data-ui-theme="editorial"] .log {
+  padding: 0;
+}
+:root[data-ui-theme="editorial"] .logrow {
+  padding: 7px 8px;
+  border-radius: var(--r-sm);
+  transition: background-color 120ms ease;
+}
+@media (hover: hover) {
+  :root[data-ui-theme="editorial"] .logrow:hover {
+    background: var(--hover);
+  }
+}
+:root[data-ui-theme="editorial"] .logrow .mk {
+  width: 18px;
+  height: 18px;
+  background: var(--tier2-bg);
+  color: var(--fg2);
+}
+:root[data-ui-theme="editorial"] .logrow .mk::after {
+  display: none;
+}
+:root[data-ui-theme="editorial"] .logrow .lb {
+  font-size: 12.5px;
+  color: var(--fg2);
+  padding-top: 0;
+}
+:root[data-ui-theme="editorial"] .logrow:hover .lb {
+  color: var(--fg);
+}
+
+/* Setup rail */
+:root[data-ui-theme="editorial"] .rail {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+:root[data-ui-theme="editorial"] .rstep {
+  padding: 12px 14px;
+  border-radius: var(--r-panel);
+  background: var(--tier2-bg);
+}
+:root[data-ui-theme="editorial"] .rstep::before {
+  display: none;
+}
+:root[data-ui-theme="editorial"] .rstep.next {
+  background: var(--tier1-bg);
+  box-shadow: inset 2.5px 0 0 var(--accent);
+}
+:root[data-ui-theme="editorial"] .rdot {
+  width: 20px;
+  height: 20px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+/* Data Tables: float directly on canvas, quiet 1px row dividers only (layout.html) */
+:root[data-ui-theme="editorial"] .table-card {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+}
+:root[data-ui-theme="editorial"] th {
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg3);
+  background: var(--paper);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+:root[data-ui-theme="editorial"] td {
+  font-size: 12.5px;
+  padding: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+@media (hover: hover) {
+  :root[data-ui-theme="editorial"] tbody tr:hover td {
+    background: var(--hover);
+  }
+}
+
+/* Avatars & Tiles */
+:root[data-ui-theme="editorial"] .who,
+:root[data-ui-theme="editorial"] .avatar,
+:root[data-ui-theme="editorial"] .inbox-avatar {
+  border-radius: var(--r-sm);
+  background: var(--tier2-bg);
+  color: var(--fg2);
+  font-weight: 500;
+  font-size: 11.5px;
+}
+
+/* ── Buttons, Toggles, Badges & Forms ───────────────────────── */
+
+:root[data-ui-theme="editorial"] .btn {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  background: var(--tier2-bg);
+  color: var(--fg2);
+  box-shadow: none;
+}
+:root[data-ui-theme="editorial"] .btn-primary {
+  background: var(--accent);
+  color: var(--on);
+  font-weight: 500;
+}
+:root[data-ui-theme="editorial"] .btn-secondary {
+  background: var(--tier1-bg);
+  color: var(--fg);
+}
+:root[data-ui-theme="editorial"] .btn-ghost {
+  background: transparent;
+  color: var(--fg2);
+}
+:root[data-ui-theme="editorial"] .btn-danger {
+  background: var(--bad-bg);
+  color: var(--bad);
+  font-weight: 500;
+}
+@media (hover: hover) {
+  :root[data-ui-theme="editorial"] .btn-primary:hover:not(:disabled) {
+    background: var(--accent-h);
+  }
+  :root[data-ui-theme="editorial"] .btn-secondary:hover:not(:disabled),
+  :root[data-ui-theme="editorial"] .btn:not([class*="btn-"]):hover:not(:disabled) {
+    background: var(--tier2-hover);
+    color: var(--fg);
+  }
+  :root[data-ui-theme="editorial"] .btn-ghost:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--fg);
+  }
+  :root[data-ui-theme="editorial"] .btn-danger:hover:not(:disabled) {
+    background: var(--bad-solid);
+    color: var(--on);
+  }
+}
+:root[data-ui-theme="editorial"] .btn-sm {
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+@media (pointer: coarse) {
+  :root[data-ui-theme="editorial"] .btn { min-height: 38px; }
+  :root[data-ui-theme="editorial"] .btn-sm { min-height: 34px; }
+}
+
+/* Compact Ox Blood Toggle (matches InspectorToggleStyle 28x16) */
+:root[data-ui-theme="editorial"] .sig-switch {
+  width: 28px;
+  height: 16px;
+  padding: 2px;
+  background: var(--toggle-off);
+}
+:root[data-ui-theme="editorial"] .sig-switch[aria-checked="true"] {
+  background: var(--accent);
+}
+:root[data-ui-theme="editorial"] .sig-switch-thumb {
+  width: 12px;
+  height: 12px;
+  background: var(--thumb-bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.20);
+}
+:root[data-ui-theme="editorial"] .sig-switch[aria-checked="true"] .sig-switch-thumb {
+  transform: translateX(12px);
+}
+
+/* Quiet Borderless Status Badges & Diodes */
+:root[data-ui-theme="editorial"] .badge,
+:root[data-ui-theme="editorial"] .tag {
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  font-size: 11px;
+  font-weight: 400;
+  gap: 5px;
+}
+:root[data-ui-theme="editorial"] .status-dot.running,
+:root[data-ui-theme="editorial"] .status-big .dot.running {
+  background: var(--good-solid);
+  box-shadow: 0 0 0 2px var(--socket-bg), 0 0 5px color-mix(in srgb, var(--good-solid) 45%, transparent);
+}
+:root[data-ui-theme="editorial"] .pulse {
+  width: 7.5px;
+  height: 7.5px;
+  background: var(--highlight);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--highlight) 50%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-ui-theme="editorial"] .pulse {
+    animation: editorial-diode 0.85s ease-in-out infinite alternate;
+  }
+  @keyframes editorial-diode {
+    from { opacity: 1; transform: scale(1.05); }
+    to   { opacity: 0.25; transform: scale(0.88); }
+  }
+}
+
+/* Sub-view tabs & segmented controls */
+:root[data-ui-theme="editorial"] .pills,
+:root[data-ui-theme="editorial"] .chips {
+  border-bottom: 1px solid var(--line);
+  gap: 0 18px;
+}
+:root[data-ui-theme="editorial"] .pill,
+:root[data-ui-theme="editorial"] .chip-btn {
+  min-height: 32px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--fg3);
+}
+:root[data-ui-theme="editorial"] .pill.on,
+:root[data-ui-theme="editorial"] .chip-btn.on {
+  color: var(--fg);
+  font-weight: 500;
+  border-bottom-color: var(--accent);
+}
+:root[data-ui-theme="editorial"] .seg,
+:root[data-ui-theme="editorial"] .segmented {
+  background: var(--tier2-bg);
+  box-shadow: none;
+  border-radius: var(--r-ctl);
+}
+:root[data-ui-theme="editorial"] .seg button.on,
+:root[data-ui-theme="editorial"] .segmented button.on,
+:root[data-ui-theme="editorial"] .rtab.on {
+  background: var(--seg-active-bg);
+  color: var(--seg-active-fg);
+  box-shadow: none;
+  font-weight: 500;
+}
+
+/* Inputs & Modals */
+:root[data-ui-theme="editorial"] .form-label {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--fg2);
+  margin-bottom: 5px;
+}
+:root[data-ui-theme="editorial"] .form-input,
+:root[data-ui-theme="editorial"] .desk-edit-subject,
+:root[data-ui-theme="editorial"] .desk-edit-body,
+:root[data-ui-theme="editorial"] .qselect select {
+  min-height: 32px;
+  font-size: 12px;
+  background-color: var(--surface-card);
+  color: var(--fg);
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-ctl);
+}
+:root[data-ui-theme="editorial"] .qselect select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%236B5E52' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+:root[data-ui-theme="editorial"][data-theme="dark"] .qselect select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%238A7E72' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-ui-theme="editorial"]:not([data-theme="light"]) .qselect select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%238A7E72' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+}
+:root[data-ui-theme="editorial"] .form-input:focus,
+:root[data-ui-theme="editorial"] .desk-edit-subject:focus,
+:root[data-ui-theme="editorial"] .desk-edit-body:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--soft);
+}
+:root[data-ui-theme="editorial"] dialog.modal {
+  background: var(--surface-card);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow-pop);
+}
+:root[data-ui-theme="editorial"] .modal-foot {
+  background: var(--tier1-strip);
+  border-top: 0;
+}
+
+/* Conversations, Banners, Agent Notes & Ask Hints */
+:root[data-ui-theme="editorial"] .agentnote,
+:root[data-ui-theme="editorial"] .offer-proposed,
+:root[data-ui-theme="editorial"] .banner,
+:root[data-ui-theme="editorial"] .notice {
+  border: 0;
+  border-radius: var(--r-panel);
+}
+:root[data-ui-theme="editorial"] .ask {
+  border: 0;
+  background: var(--tier2-bg);
+  border-radius: var(--r-panel);
+  font-size: 12px;
+}
+:root[data-ui-theme="editorial"] .convo-actions,
+:root[data-ui-theme="editorial"] .desk-actions {
+  border-top: 0;
+  margin: 14px -16px -16px;
+  padding: 8px 16px;
+  background: var(--tier2-strip);
+  border-radius: 0 0 var(--r-panel) var(--r-panel);
+}
+:root[data-ui-theme="editorial"] .thread-msg.sent,
+:root[data-ui-theme="editorial"] .thread-draft {
+  background: var(--soft);
+  border: 0;
+  box-shadow: none;
+}
+:root[data-ui-theme="editorial"] .thread-msg.received,
+:root[data-ui-theme="editorial"] .thread-email {
+  background: var(--tier1-bg);
+  box-shadow: none;
+}
+
+/* ── Sole In-Pane Navigation Dock (Smoked Glass Editorial Pill) ─ */
+
+:root[data-ui-theme="editorial"] .navlist {
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  padding: 4px;
+  gap: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--dock-border);
+  background: var(--dock-bg);
+  box-shadow: var(--dock-shadow);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+:root[data-ui-theme="editorial"] .navitem {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  gap: 6px;
+  border-radius: 7px;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--fg2);
+}
+:root[data-ui-theme="editorial"] .navitem svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+:root[data-ui-theme="editorial"] .navitem.on {
+  background: var(--seg-active-bg);
+  color: var(--seg-active-fg);
+  font-weight: 500;
+  box-shadow: none;
+}
+@media (hover: hover) {
+  :root[data-ui-theme="editorial"] .navitem:not(.on):hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+}
+:root[data-ui-theme="editorial"] .navitem .nav-count,
+:root[data-ui-theme="editorial"] .navitem .nav-count.on {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  padding: 0 4px;
+  background: var(--soft);
+  color: var(--accent);
+}
+:root[data-ui-theme="editorial"] .navitem.on .nav-count,
+:root[data-ui-theme="editorial"] .navitem.on .nav-count.on {
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--seg-active-fg);
+}
+:root[data-ui-theme="editorial"] .navitem[data-place="setup"]::before {
+  height: 16px;
+  top: 8px;
+}
+
+/* ── Calm Motion (no blur filters, respect reduced motion) ──── */
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-ui-theme="editorial"] .first-load .section.active > * {
+    animation: editorial-fade 160ms ease-out both;
+    animation-delay: 0ms;
+  }
+  @keyframes editorial-fade {
+    from { opacity: 0; }
+  }
+}
