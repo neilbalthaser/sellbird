@@ -345,7 +345,7 @@
       "source_files": [
         {
           "path": "sellbird/main.py",
-          "sha": "41d97b61508a1954710ab3b42db7ed39f37ef207"
+          "sha": "624e53bd4b0178e4dc69c79e631d0ba1e1534d23"
         },
         {
           "path": "sellbird/sal_runtime.py",
@@ -615,7 +615,7 @@
         },
         {
           "path": "sellbird/sending_mode.py",
-          "sha": "938c3aa46c22dae59fb715df4bf313d250682dee"
+          "sha": "50d6701db6a70365cbdf8f175d464a4bd82a2179"
         }
       ]
     },

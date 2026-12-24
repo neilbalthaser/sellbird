@@ -126,7 +126,7 @@
         },
         {
           "path": "sellbird/sending_mode.py",
-          "sha": "938c3aa46c22dae59fb715df4bf313d250682dee"
+          "sha": "50d6701db6a70365cbdf8f175d464a4bd82a2179"
         },
         {
           "path": "sellbird/email_style.py",

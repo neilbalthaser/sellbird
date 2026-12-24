@@ -268,3 +268,39 @@ async def test_sleep_while_brain_paused_wakes_when_sal_model_finishes_loading(tm
     assert attempts["n"] >= 2
 
 
+@pytest.mark.asyncio
+async def test_sal_brain_is_not_capped_by_cloud_subscription_daily_limit(tmp_path):
+    state = StateManager(db_path=str(tmp_path / "test.db"))
+    await state.init_db()
+    brain = Brain(state, BrainConfig(provider="sal"))
+
+    for _ in range(5):
+        await state.increment_usage(provider="sal")
+
+    # Even when today's call count exceeds max_daily_calls, local Sal stays within budget.
+    assert await brain.check_usage() >= 5
+    assert await brain.is_within_budget(max_daily_calls=2, max_percent=80) is True
+
+
+@pytest.mark.asyncio
+async def test_run_agents_preserves_completed_outcomes_when_sibling_times_out(monkeypatch):
+    import asyncio
+    import sellbird.main as main_mod
+
+    monkeypatch.setattr(main_mod, "CYCLE_TIMEOUT_SECONDS", 0.05)
+
+    async def fast_replies():
+        return True
+
+    async def slow_prospect():
+        await asyncio.sleep(5.0)
+        return "never"
+
+    outcomes = await main_mod._run_agents([
+        ("handle_replies", fast_replies()),
+        ("prospect", slow_prospect()),
+    ])
+    assert outcomes["handle_replies"] is True
+    assert "prospect" not in outcomes
+
+

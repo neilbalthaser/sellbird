@@ -278,3 +278,14 @@ async def test_the_summary_says_when_sending_is_held(state):
     assert (await state.get_state_summary())["sends_held"] is False
     await state.note_sends_held("IMAP login was refused (invalid credentials).")
     assert (await state.get_state_summary())["sends_held"] is True
+
+
+def test_held_message_respects_custom_app_name(monkeypatch):
+    monkeypatch.setenv("SELLBIRD_APP_NAME", "CustomHost")
+    title, detail = held_message(
+        {"reason": "replies couldn't all be read and handled.", "since": "2026-10-24T08:00:00"},
+        waiting=3,
+    )
+    assert title == "CustomHost isn't sending: it couldn't read your inbox"
+    assert "CustomHost tries again every cycle" in detail
+    assert "Sellbird" not in title and "Sellbird" not in detail

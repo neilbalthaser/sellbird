@@ -242,32 +242,43 @@ async def _run_agents(tasks: list) -> dict:
 
     Errors are caught per task so one bad agent never takes down the cycle,
     and the whole batch is bounded so one HUNG agent (no exception, just
-    never returns) can't either. A task's outcome is what it returned, or
-    the exception it raised; a task cut off by the bound has no outcome.
+    never returns) can't either. Tasks that finished before the timeout keep
+    their outcomes; only tasks still running at the bound are cancelled and
+    omitted from ``outcomes``.
     """
     if not tasks:
         return {}
     if len(tasks) > 1:
         logger.info(f"Running {len(tasks)} agents in parallel: {[t[0] for t in tasks]}")
-    try:
-        results = await asyncio.wait_for(
-            asyncio.gather(*[t[1] for t in tasks], return_exceptions=True),
-            timeout=CYCLE_TIMEOUT_SECONDS,
-        )
-    except asyncio.TimeoutError:
+
+    named_tasks = [(name, asyncio.create_task(coro)) for name, coro in tasks]
+    task_map = {task: name for name, task in named_tasks}
+    done, pending = await asyncio.wait(
+        task_map.keys(),
+        timeout=CYCLE_TIMEOUT_SECONDS,
+    )
+    if pending:
+        timed_out_names = [task_map[t] for t in pending]
         logger.error(
             f"Cycle timed out after {CYCLE_TIMEOUT_SECONDS}s with "
-            f"{[t[0] for t in tasks]} still running — cancelled, "
+            f"{timed_out_names} still running — cancelled, "
             "moving on to the next heartbeat instead of hanging forever."
         )
-        results = []
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
     outcomes = {}
-    for (name, _), result in zip(tasks, results):
-        if isinstance(result, asyncio.CancelledError):
-            raise result
-        if isinstance(result, Exception):
-            logger.error(f"Agent {name} failed: {result}", exc_info=result)
-        outcomes[name] = result
+    for name, task in named_tasks:
+        if task not in done:
+            continue
+        try:
+            outcomes[name] = task.result()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.error(f"Agent {name} failed: {exc}", exc_info=exc)
+            outcomes[name] = exc
     return outcomes
 
 

@@ -788,6 +788,10 @@ class Brain:
         Sellbird's own call counter for this provider against max_daily_calls.
         """
         await self._expire_usage_pause()
+        if self.provider == "sal":
+            # Local on-device inference has no cloud subscription quota; Sal's
+            # local server prioritizes interactive chat ahead of background work.
+            return True
         if time.monotonic() < self._usage_limited_until:
             # Codex said the plan is out of usage: an unreadable quota must
             # not be mistaken for room to spend.
