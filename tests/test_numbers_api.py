@@ -154,6 +154,27 @@ def test_the_setup_rail_has_one_primary_button_and_every_step_a_way_to_it():
                    "setupRailHtml(" + json.dumps({"checks": [dict(c, done=True) for c in checks]}) + ")") == ""
 
 
+def test_sal_managed_setup_rail_starts_at_step_one():
+    import json
+    import re
+    checks = [
+        {"id": "venv", "label": "Install App", "done": True, "required": False, "help": "", "fix": "help"},
+        {"id": "env_file", "label": "Add your keys", "done": True, "required": False, "help": "", "fix": "settings"},
+        {"id": "email_provider", "label": "Connect your email", "done": False, "required": True,
+         "help": "Open Inboxes.", "fix": "inboxes", "fix_label": "Open Inboxes"},
+        {"id": "verifier", "label": "Add a key for checking addresses", "done": False, "required": True,
+         "help": "Add a key.", "fix": "settings", "field": "reoon-key", "fix_label": "Add a key"},
+        {"id": "config", "label": "Tell App about your company", "done": False, "required": True,
+         "help": "", "fix": "company", "fix_label": "Open Your company"},
+    ]
+    html = _run_js(["escHtml", "jsq", "icon", "plural", "fixBtn", "setupSteps", "stepActions", "setupRailHtml"],
+                   "setupRailHtml(" + json.dumps({"checks": checks}) + ")")
+    assert "Install App" not in html
+    assert "Add your keys" not in html
+    assert re.search(r'class="rstep next"><span class="rdot"[^>]*>1</span>.*?Connect your email', html)
+    assert html.count("btn-primary") == 1
+
+
 def test_a_change_on_a_tiny_base_is_said_in_words_not_a_huge_percent():
     small = _run_js(["num", "pctReads", "changeHtml"], "changeHtml(57, 3, 30)")
     assert "Up from 3 the 30 days before" in small and "%" not in small

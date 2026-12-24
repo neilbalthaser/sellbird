@@ -294,26 +294,27 @@ _SETUP_FIX = {
 async def get_setup_status():
     """Check what's configured and what still needs setup."""
     checks = []
-
-    # 1. Venv
     app_label = _brand.app_name()
+    provider = _current_provider()
+    brain_provider = _current_brain_provider()
+    sal_managed = (provider == "sal" and brain_provider == "sal")
+
+    # 1. Venv (only a user setup step in standalone source checkouts)
     checks.append({
         "id": "venv", "label": f"Install {app_label}",
         # An installed app (pipx) has no checkout venv to make.
         "done": (not is_checkout(PACKAGE_ROOT)) or (PACKAGE_ROOT / ".venv").is_dir(),
-        "required": True,
+        "required": is_checkout(PACKAGE_ROOT) and brain_provider != "sal",
         "help": "Run: python3 -m venv .venv && source .venv/bin/activate && pip install -e .",
     })
 
     # 2. Env file (not required when Sal handles both local inference and email)
     env_vars = _read_env_file()
-    provider = _current_provider()
-    sal_managed = (provider == "sal" and _current_brain_provider() == "sal")
     env_exists = sal_managed or (ENV_FILE.exists() and bool(env_vars))
     checks.append({
         "id": "env_file", "label": "Add your keys",
         "done": env_exists,
-        "required": True,
+        "required": not sal_managed,
         "help": (
             "Handled by Sal (local AI + Sal Mail). Only optional verification keys use .env."
             if sal_managed else

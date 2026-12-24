@@ -114,16 +114,34 @@ async def test_setup_status_skips_env_requirement_when_sal_managed(monkeypatch, 
     monkeypatch.setattr(dashboard, "_resolve_config_file", lambda: cfg_path)
     monkeypatch.setattr(dashboard, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(dashboard, "DB_PATH", tmp_path / "sellbird.db")
-    monkeypatch.delenv("SAL_MAIL_DRY_RUN", raising=False)
+    for var in ("SAL_MAIL_DRY_RUN", "REOON_API_KEY", "ZEROBOUNCE_API_KEY", "HUNTER_API_KEY", "TRULYINBOX_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("SAL_MAIL_CONFIG", str(_write_cfg(tmp_path)))
 
     status = await dashboard.get_setup_status()
     by_id = {c["id"]: c for c in status["checks"]}
+    assert by_id["venv"]["done"] is True
+    assert by_id["venv"]["required"] is False
     assert by_id["env_file"]["done"] is True
+    assert by_id["env_file"]["required"] is False
     assert "Sal" in by_id["env_file"]["help"]
+    # Pre-handled install/.env checks do not inflate progress on a fresh Sal workspace
+    assert status["completed"] == 0
+    assert status["percent"] == 0
     # Without any Sal inbox added in Inboxes, Connect your email stays unchecked and points to inboxes
     assert by_id["email_provider"]["done"] is False
     assert by_id["email_provider"]["fix"] == "inboxes"
+
+    # Switching email provider away from Sal re-enables env_file requirement while keeping venv hidden
+    cfg_path.write_text(
+        "brain:\n  provider: sal\nchannels:\n  email:\n    provider: smtp\n",
+        encoding="utf-8",
+    )
+    smtp_status = await dashboard.get_setup_status()
+    smtp_by_id = {c["id"]: c for c in smtp_status["checks"]}
+    assert smtp_by_id["venv"]["required"] is False
+    assert smtp_by_id["env_file"]["required"] is True
+    assert smtp_by_id["env_file"]["done"] is False
 
 
 @pytest.mark.asyncio
