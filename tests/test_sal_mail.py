@@ -114,6 +114,7 @@ async def test_setup_status_skips_env_requirement_when_sal_managed(monkeypatch, 
     monkeypatch.setattr(dashboard, "_resolve_config_file", lambda: cfg_path)
     monkeypatch.setattr(dashboard, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(dashboard, "DB_PATH", tmp_path / "sellbird.db")
+    monkeypatch.setattr(dashboard, "PACKAGE_ROOT", tmp_path / "site-packages")
     for var in ("SAL_MAIL_DRY_RUN", "REOON_API_KEY", "ZEROBOUNCE_API_KEY", "HUNTER_API_KEY", "TRULYINBOX_API_KEY"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("SAL_MAIL_CONFIG", str(_write_cfg(tmp_path)))
@@ -131,6 +132,17 @@ async def test_setup_status_skips_env_requirement_when_sal_managed(monkeypatch, 
     # Without any Sal inbox added in Inboxes, Connect your email stays unchecked and points to inboxes
     assert by_id["email_provider"]["done"] is False
     assert by_id["email_provider"]["fix"] == "inboxes"
+
+    # Even in a dev source checkout without .venv, Sal-managed brain keeps venv non-required
+    checkout = tmp_path / "repo"
+    (checkout / "sellbird").mkdir(parents=True)
+    (checkout / "pyproject.toml").write_text("[project]\nname = 'sellbird'\n", encoding="utf-8")
+    monkeypatch.setattr(dashboard, "PACKAGE_ROOT", checkout)
+    checkout_status = await dashboard.get_setup_status()
+    checkout_by_id = {c["id"]: c for c in checkout_status["checks"]}
+    assert checkout_by_id["venv"]["required"] is False
+    assert checkout_status["completed"] == 0
+    assert checkout_status["percent"] == 0
 
     # Switching email provider away from Sal re-enables env_file requirement while keeping venv hidden
     cfg_path.write_text(
