@@ -697,6 +697,93 @@ async def test_save_limits_and_approve_align_outbox_to_send_window(tmp_path, mon
 
 
 @pytest.mark.asyncio
+async def test_flag_conversation_automated_restores_followups_and_guards_opt_out(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import aiosqlite
+    from sellbird import dashboard
+    from sellbird.models.conversation import Conversation, Message
+    from sellbird.models.prospect import Prospect
+    from sellbird.state import StateManager
+
+    cfg_path = tmp_path / "sellbird.local.yaml"
+    cfg_path.write_text(
+        "persona:\n"
+        "  name: Alex\n  role: Founder\n  company: Acme\n  email: ''\n  linkedin: ''\n  tone: direct\n"
+        "product:\n"
+        "  name: Acme\n  description: Software\n  pricing: '$10'\n  key_benefits: []\n  objection_responses: {}\n"
+        "icp:\n"
+        "  industries: ['SaaS']\n  company_size: '1-10'\n  titles: ['Founder']\n  geography: ['US']\n"
+        "channels:\n"
+        "  email:\n    provider: sal\n    max_daily_sends: 10\n"
+        "    send_window:\n      start: '08:00'\n      end: '17:00'\n      weekdays_only: true\n      recipient_timezone: true\n"
+        "usage:\n"
+        "  quiet_hours:\n    start: '22:00'\n    end: '07:00'\n    timezone: America/Los_Angeles\n",
+        encoding="utf-8",
+    )
+    sm = StateManager(str(tmp_path / "test.db"))
+    await sm.init_db()
+    pid = await sm.add_prospect(Prospect(
+        first_name="Pat", last_name="Example", title="Founder",
+        email="pat@acme.example", email_status="verified", email_verified=True, status="replied",
+    ))
+    async with aiosqlite.connect(sm.db_path) as db:
+        await db.execute("UPDATE prospects SET stage = 'talking' WHERE id = ?", (pid,))
+        await db.commit()
+    step2 = await sm.add_outbox_item(
+        prospect_id=pid, campaign_id="c1", step=2, kind="sequence",
+        to_email="pat@acme.example", subject="Follow-up", body="Checking back in.",
+        status="cancelled", send_at="2027-01-03T02:00:00",
+    )
+    await sm.update_outbox_item(step2, error="stop_on_reply")
+    other_cancel = await sm.add_outbox_item(
+        prospect_id=pid, campaign_id="c1", step=3, kind="sequence",
+        to_email="pat@acme.example", subject="Final", body="Last note.",
+        status="cancelled", send_at="2027-01-06T02:00:00",
+    )
+    await sm.update_outbox_item(other_cancel, error="manual_cancel")
+
+    convo_id = await sm.add_conversation(Conversation(
+        id="", prospect_id=pid, campaign_id="c1", channel="email",
+        thread=[Message(sender="prospect", content="Out of the office until Monday.")],
+        intent="ooo", stage="initial_outreach", status="needs_human",
+    ))
+
+    monkeypatch.setattr(dashboard, "_resolve_config_file", lambda: cfg_path)
+    monkeypatch.setattr(dashboard, "_state", lambda: sm)
+    monkeypatch.setattr(dashboard, "DB_PATH", tmp_path / "test.db")
+
+    def _req(principal="pane"):
+        return SimpleNamespace(state=SimpleNamespace(principal=principal))
+
+    # Agents cannot restore sending / flag automated
+    blocked = await dashboard.flag_conversation_automated(convo_id, _req("agent"))
+    assert blocked.status_code == 403
+
+    ok = await dashboard.flag_conversation_automated(convo_id, _req("pane"))
+    assert ok == {"success": True, "restored": 1, "status": "closed"}
+
+    # Step 2 restored + aligned to Mon 2027-01-04 08:00-08:30 PST; non-stop_on_reply row untouched
+    row2 = await sm.get_outbox_item(step2)
+    assert row2["status"] == "approved" and row2["error"] == ""
+    assert "2027-01-04T16:00:00" <= row2["send_at"] <= "2027-01-04T16:30:00"
+    assert (await sm.get_outbox_item(other_cancel))["status"] == "cancelled"
+
+    # Prospect reverted to contacted; conversation closed
+    p_after = await sm.get_prospect(pid)
+    assert p_after.status == "contacted"
+    async with aiosqlite.connect(sm.db_path) as db:
+        stage_row = await (await db.execute("SELECT stage FROM prospects WHERE id = ?", (pid,))).fetchone()
+        convo_row = await (await db.execute("SELECT status, intent FROM conversations WHERE id = ?", (convo_id,))).fetchone()
+    assert stage_row[0] == "contacted"
+    assert convo_row == ("closed", "ooo")
+
+    # Opted-out prospect must be refused (409)
+    await sm.update_prospect_status(pid, "opted_out")
+    refused = await dashboard.flag_conversation_automated(convo_id, _req("pane"))
+    assert refused.status_code == 409
+
+
+@pytest.mark.asyncio
 async def test_sal_mail_uses_dedicated_mail_config_and_ignores_proxy_env(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from sellbird.integrations.sal_mail import fetch_sal_accounts, load_mail_endpoint

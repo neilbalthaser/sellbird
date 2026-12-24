@@ -42,7 +42,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "f5e2da1328b31839b252edae75640847f8d81e36"
+          "sha": "a31a853a3dd870dff6ef007fe1c064d5025bed44"
         }
       ]
     },
@@ -182,7 +182,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "f5e2da1328b31839b252edae75640847f8d81e36"
+          "sha": "a31a853a3dd870dff6ef007fe1c064d5025bed44"
         },
         {
           "path": "sellbird/deals.py",

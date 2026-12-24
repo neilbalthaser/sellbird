@@ -100,7 +100,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "f5e2da1328b31839b252edae75640847f8d81e36"
+          "sha": "a31a853a3dd870dff6ef007fe1c064d5025bed44"
         }
       ]
     },
@@ -394,7 +394,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "f5e2da1328b31839b252edae75640847f8d81e36"
+          "sha": "a31a853a3dd870dff6ef007fe1c064d5025bed44"
         }
       ]
     },
@@ -570,7 +570,7 @@
         },
         {
           "path": "sellbird/state.py",
-          "sha": "f26d38e2ee9b4db053f6d40db5c1f40c0856f3c6"
+          "sha": "87cd14d93665693a555e909c47921a0a11780d5e"
         }
       ]
     },

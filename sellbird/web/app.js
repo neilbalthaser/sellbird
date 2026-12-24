@@ -3756,6 +3756,9 @@ function convoCard(c) {
 // Sellbird answers new replies only on open conversations: an escalated one
 // waits for you to reply yourself, then close it or hand it back.
 function convoActions(c) {
+  const autoBtn = (c.prospect_status !== 'opted_out' && Number(c.restorable_followups || 0) > 0)
+    ? '<button type="button" class="btn btn-secondary btn-sm" title="Dismiss this auto-reply and restore cancelled follow-ups" onclick="flagAutomated(' + jsq(c.id) + ')">Flag as automated</button>'
+    : '';
   if (c.status === 'needs_human' && c.prospect_status === 'opted_out') {
     // A complaint or legal threat from someone who opted out: handing it
     // back wouldn't help, Sellbird never answers them.
@@ -3768,11 +3771,13 @@ function convoActions(c) {
   if (c.status === 'needs_human') {
     return '<div class="convo-actions"><span class="muted">' + icon('alert') +
       appNameHtml() + ' handed this to you. Reply from your inbox, then:</span>' +
+      autoBtn +
       '<button class="btn btn-secondary btn-sm" onclick="setConvoStatus(' + jsq(c.id) + ',\'open\')">Hand back to ' + appNameHtml() + '</button>' +
       '<button class="btn btn-secondary btn-sm" onclick="setConvoStatus(' + jsq(c.id) + ',\'closed\')">Close</button></div>';
   }
   if (c.status === 'open') {
-    return '<div class="convo-actions"><button class="btn btn-ghost btn-sm" onclick="setConvoStatus(' +
+    return '<div class="convo-actions">' + autoBtn +
+      '<button class="btn btn-ghost btn-sm" onclick="setConvoStatus(' +
       jsq(c.id) + ',\'closed\')">Close conversation</button></div>';
   }
   if (c.status === 'closed' && c.prospect_status === 'opted_out') {
@@ -3782,10 +3787,25 @@ function convoActions(c) {
       ')">Why opted out?</button></div>';
   }
   if (c.status === 'closed') {
-    return '<div class="convo-actions"><button class="btn btn-ghost btn-sm" onclick="setConvoStatus(' +
+    return '<div class="convo-actions">' + autoBtn +
+      '<button class="btn btn-ghost btn-sm" onclick="setConvoStatus(' +
       jsq(c.id) + ',\'open\')">Reopen</button></div>';
   }
   return '';
+}
+
+async function flagAutomated(id) {
+  const data = await api('/api/conversations/' + encodeURIComponent(id) + '/flag-automated', {method: 'POST'});
+  if (data && data.success) {
+    const n = Number(data.restored || 0);
+    showToast(n > 0
+      ? 'Flagged as automated. Restored ' + plural(n, 'follow-up', 'follow-ups') + '.'
+      : 'Flagged as automated.', 'success');
+  } else {
+    showToast(failMsg(data, 'Could not flag that reply as automated.'), 'error');
+  }
+  loadConversations();
+  loadToday();
 }
 
 async function setConvoStatus(id, status) {

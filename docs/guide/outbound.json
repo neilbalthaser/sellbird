@@ -45,7 +45,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "f5e2da1328b31839b252edae75640847f8d81e36"
+          "sha": "a31a853a3dd870dff6ef007fe1c064d5025bed44"
         }
       ]
     },
@@ -180,14 +180,21 @@
         "reply threads",
         "objection handling",
         "interested reply",
+        "automated reply",
+        "out of office",
+        "restore follow ups",
         "conversations"
       ],
       "summary": "Shows every reply to your outreach and how Sellbird classified and responded to the thread.",
-      "details": "Incoming replies are matched to the sending inbox that started the conversation, analyzed for intent and objections, and paired with drafted follow-up answers that wait in Waiting for you (Outbox) unless autopilot is enabled. Booking replies follow your configured meeting offer.",
+      "details": "Incoming replies are matched to the sending inbox that started the conversation, analyzed for intent and objections, and paired with drafted follow-up answers that wait in Waiting for you (Outbox) unless autopilot is enabled. Automated replies or out-of-office auto-responders can be dismissed with Flag as automated, which closes the thread, reverts the prospect from replied to contacted, and restores cancelled follow-ups inside your sending hours. Booking replies follow your configured meeting offer.",
       "controls": [
         {
           "label": "Thread Row",
           "effect": "Opens the full message history and status for that conversation."
+        },
+        {
+          "label": "Flag as automated",
+          "effect": "Dismisses an automated or out-of-office reply, closes the conversation, reverts the prospect to contacted, and restores cancelled follow-ups into your sending hours."
         }
       ],
       "parent": "outbound",

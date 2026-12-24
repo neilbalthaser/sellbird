@@ -2760,6 +2760,39 @@ class StateManager:
             await db.commit()
             return cursor.rowcount
 
+    async def restore_stopped_outbox_for_prospect(self, prospect_id: str) -> int:
+        """Undo a false stop-on-reply (e.g. an out-of-office or automated reply):
+        restore sequence emails cancelled with ``stop_on_reply`` back to approved
+        and revert the prospect from ``replied`` back to ``contacted``.
+
+        Never overrides an opt-out or suppressed address.
+        """
+        prospect = await self.get_prospect(prospect_id)
+        if prospect is None:
+            return 0
+        if prospect.status == "opted_out" or (
+            prospect.email and await self.is_suppressed(prospect.email)
+        ):
+            raise ValueError("Prospect has opted out or is suppressed.")
+        now = _utcnow().isoformat()
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "UPDATE outbox SET status = 'approved', error = '', updated_at = ? "
+                "WHERE prospect_id = ? AND kind = 'sequence' "
+                "AND status = 'cancelled' AND error = 'stop_on_reply'",
+                (now, prospect_id),
+            )
+            restored = cursor.rowcount
+            if prospect.status == "replied":
+                await db.execute(
+                    "UPDATE prospects SET status = 'contacted', "
+                    "stage = CASE WHEN stage = 'talking' THEN 'contacted' ELSE stage END, "
+                    "updated_at = ? WHERE id = ?",
+                    (now, prospect_id),
+                )
+            await db.commit()
+            return restored
+
     async def stop_company(self, prospect_id: str) -> int:
         """Someone replied: mark their company as answered and cancel the
         sequence emails queued for everyone else there. Replies Sellbird owes

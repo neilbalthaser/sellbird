@@ -4570,12 +4570,18 @@ async def get_conversations(response: Response, awaiting: bool = False):
     # any answer still waiting for approval, so the page shows the exchange.
     pids = sorted({r["prospect_id"] for r in rows if r.get("prospect_id")})
     emails: dict[str, list] = {}
+    restorable: dict[str, int] = {}
     if pids:
         for e in await query_db(
                 "SELECT prospect_id, campaign_id, step, subject, body, sent_at FROM outbox "
                 f"WHERE kind = 'sequence' AND status = 'sent' AND prospect_id IN ({_in(pids)}) "
                 "ORDER BY sent_at", tuple(pids)):
             emails.setdefault(e.pop("prospect_id"), []).append(e)
+        for r_cnt in await query_db(
+                "SELECT prospect_id, COUNT(*) AS n FROM outbox "
+                "WHERE kind = 'sequence' AND status = 'cancelled' AND error = 'stop_on_reply' "
+                f"AND prospect_id IN ({_in(pids)}) GROUP BY prospect_id", tuple(pids)):
+            restorable[r_cnt["prospect_id"]] = int(r_cnt["n"] or 0)
     cids = [r["id"] for r in rows]
     drafts = {d.pop("conversation_id"): d for d in (await query_db(
         "SELECT id, conversation_id, subject, body, send_at FROM outbox "
@@ -4592,6 +4598,7 @@ async def get_conversations(response: Response, awaiting: bool = False):
                          for e in emails.get(row.get("prospect_id"), [])
                          if not camp or e.get("campaign_id") == camp]
         row["draft"] = drafts.get(row["id"])
+        row["restorable_followups"] = restorable.get(row.get("prospect_id"), 0)
     if awaiting:
         rows += await _awaiting_reply()
     return rows
@@ -4657,6 +4664,37 @@ async def set_conversation_status(convo_id: str, request: Request):
     await state.log_action("conversation_status", "dashboard",
                            {"conversation_id": convo_id, "from": rows[0]["status"], "to": status})
     return {"success": True, "status": status}
+
+
+@app.post("/api/conversations/{convo_id}/flag-automated")
+async def flag_conversation_automated(convo_id: str, request: Request):
+    """Mark a reply as automated (human-only): restore cancelled stop_on_reply
+    sequence follow-ups, revert the prospect from replied to contacted, align
+    their schedule to the send window, and close the conversation."""
+    if getattr(getattr(request, "state", None), "principal", "") == "agent":
+        return _refuse("Flagging a reply as automated requires your click.", 403)
+    rows = await query_db(
+        "SELECT id, prospect_id, status FROM conversations WHERE id = ?", (convo_id,)
+    )
+    if not rows:
+        return JSONResponse({"success": False, "message": "No such conversation."},
+                            status_code=404)
+    prospect_id = rows[0]["prospect_id"]
+    state = _state()
+    await state.init_db()
+    try:
+        restored = await state.restore_stopped_outbox_for_prospect(prospect_id)
+    except ValueError as e:
+        return _refuse(str(e), 409)
+    if restored:
+        await _align_approved_outbox(state, prospect_id=prospect_id)
+    await state.update_conversation(convo_id, status="closed", intent="ooo")
+    await state.log_action(
+        "conversation_flagged_automated",
+        "dashboard",
+        {"conversation_id": convo_id, "prospect_id": prospect_id, "restored": restored},
+    )
+    return {"success": True, "restored": restored, "status": "closed"}
 
 
 @app.get("/api/trend")
