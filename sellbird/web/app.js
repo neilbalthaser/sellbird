@@ -2652,10 +2652,10 @@ function renderDossierHtml(it) {
     return '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + escHtml(label) + '</a>';
   }).filter(Boolean).join(' · ');
   return '<details class="agentnote dossier-box">' +
-    '<summary class="dossier-sum">' + SPARK_SVG + '<span><b>Research dossier</b>' +
+    '<summary class="dossier-sum">' + SPARK_SVG + '<span class="dossier-sum-text"><b>Research dossier</b>' +
       (why.role ? ' · ' + escHtml(why.role) : '') +
       (r.summary ? ' — <span class="muted">' + escHtml(r.summary.slice(0, 120)) + (r.summary.length > 120 ? '…' : '') + '</span>' : '') +
-    '</span></summary>' +
+    '</span>' + icon('chevron', 'chev dossier-chev') + '</summary>' +
     '<div class="dossier-body">' + lines.join('') +
       (meta.length ? '<div class="dossier-meta">' + meta.join('') + '</div>' : '') +
       (links ? '<div class="dossier-links">Sources: ' + links + '</div>' : '') +

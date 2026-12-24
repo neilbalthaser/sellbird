@@ -977,18 +977,52 @@
   border-bottom-color: var(--accent);
 }
 :root[data-ui-theme="editorial"] .seg,
-:root[data-ui-theme="editorial"] .segmented {
+:root[data-ui-theme="editorial"] .segmented,
+:root[data-ui-theme="editorial"] .seq-tabs {
   background: var(--tier2-bg);
   box-shadow: none;
+  border: 0;
   border-radius: var(--r-ctl);
+}
+:root[data-ui-theme="editorial"] .seq-tab {
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-xs);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--fg2);
 }
 :root[data-ui-theme="editorial"] .seg button.on,
 :root[data-ui-theme="editorial"] .segmented button.on,
-:root[data-ui-theme="editorial"] .rtab.on {
+:root[data-ui-theme="editorial"] .rtab.on,
+:root[data-ui-theme="editorial"] .seq-tab.active {
   background: var(--seg-active-bg);
   color: var(--seg-active-fg);
   box-shadow: none;
   font-weight: 500;
+}
+:root[data-ui-theme="editorial"] .dossier-body {
+  border-top: 0;
+  padding-top: 6px;
+}
+:root[data-ui-theme="editorial"] .pp-bar {
+  position: relative;
+  border: 0;
+  border-radius: var(--r-panel);
+  background: var(--tier2-bg);
+}
+:root[data-ui-theme="editorial"] .pp-bar.pp-unclear {
+  background: var(--wait-bg);
+  padding-left: 16px;
+  box-shadow: inset 2.5px 0 0 var(--wait-solid);
+}
+:root[data-ui-theme="editorial"] .pp-proposed-item {
+  border: 0;
+  border-radius: var(--r-panel);
+  background: var(--tier2-bg);
+  padding: 10px 12px;
 }
 
 /* Inputs & Modals */
