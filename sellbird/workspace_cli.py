@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from sellbird import dashboard_auth, dashboard_instance, home
+from sellbird import brand, dashboard_auth, dashboard_instance, home
 from sellbird.demo_seed import seed_home_demo
 from sellbird.integrations.linkedin import expected_chromium_headless_shell_revision
 
@@ -246,6 +246,13 @@ def read_workspace_credentials(home_dir: Path, *, ensure: bool = True) -> dict[s
     }
 
 
+def read_guide() -> dict[str, Any]:
+    """Return the packaged, brand-adapted feature guide JSON (read-only)."""
+    guide_path = Path(__file__).resolve().parent / "guide" / "app_guide.json"
+    doc = json.loads(guide_path.read_text(encoding="utf-8"))
+    return brand.brand_guide_document(doc)
+
+
 def cmd_workspace(args) -> None:
     from sellbird.paths import PROJECT_ROOT
 
@@ -272,6 +279,10 @@ def cmd_workspace(args) -> None:
 
     if action == "version":
         print(json.dumps(read_runtime_version()))
+        return
+
+    if action == "guide":
+        print(json.dumps(read_guide(), ensure_ascii=False))
         return
 
     if action == "reset-demo":

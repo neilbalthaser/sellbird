@@ -1619,6 +1619,10 @@ def main():
     ws_ver.add_argument("--json", action="store_true", default=True, help="Emit JSON output")
     ws_ver.set_defaults(func=cmd_workspace)
 
+    ws_guide = ws_sub.add_parser("guide", help="Print packaged feature guide as JSON")
+    ws_guide.add_argument("--json", action="store_true", default=True, help="Emit JSON output")
+    ws_guide.set_defaults(func=cmd_workspace)
+
     # Commands that installed extensions add (sellbird.extensions). A name the
     # built-in CLI already uses is refused, so an extension never hides one.
     from sellbird import extensions
@@ -1630,7 +1634,8 @@ def main():
         sub.set_defaults(func=configure(sub))
 
     args = parser.parse_args()
-    _carry_over_from_harvey()
+    if not (args.command == "workspace" and getattr(args, "workspace_action", None) == "guide"):
+        _carry_over_from_harvey()
     args._project_root = project_root
 
     # Fill the home folder before any command except `workspace`, which manages

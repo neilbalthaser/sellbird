@@ -1,0 +1,194 @@
+{
+  "nodes": [
+    {
+      "id": "people",
+      "title": "People",
+      "kind": "surface",
+      "screens": [],
+      "path": "People",
+      "availability": "Available in the bottom navigation dock.",
+      "intents": [
+        "crm people",
+        "prospects and companies",
+        "contacts list",
+        "export prospects csv"
+      ],
+      "summary": "Mini-CRM holding everyone Sellbird found, researched companies, deal stages, and deliverable CSV exports.",
+      "details": "Switch between People (contacts) and Companies (organizations sorted by fit score), or click any person to open their full dossier and history.",
+      "controls": [
+        {
+          "label": "People / Companies",
+          "effect": "Switches between contact and organization directories."
+        }
+      ],
+      "parent": null,
+      "children": [
+        "people.prospects",
+        "people.companies",
+        "people.person"
+      ],
+      "related": [
+        "outbound.discover",
+        "outbound.signals",
+        "setup.neveremail"
+      ],
+      "capabilities": [
+        "people"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/web/app.js",
+          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+        }
+      ]
+    },
+    {
+      "id": "people.prospects",
+      "title": "People List",
+      "kind": "surface",
+      "screens": [
+        "prospects"
+      ],
+      "path": "People → People",
+      "availability": "Available in People.",
+      "intents": [
+        "prospect list",
+        "email verification confidence",
+        "export deliverable csv",
+        "import csv contacts"
+      ],
+      "summary": "Lists every discovered or imported contact, email verification confidence, and current outreach stage.",
+      "details": "Supports filtering and exporting either verified deliverable contacts or the full list as CSV. Links directly to Signals so you can adjust what Sellbird looks for.",
+      "controls": [
+        {
+          "label": "Looking for",
+          "effect": "Opens Signals to view or change qualifying criteria."
+        },
+        {
+          "label": "Export deliverable",
+          "effect": "Downloads a CSV containing only verified deliverable contacts."
+        },
+        {
+          "label": "Export all",
+          "effect": "Downloads a CSV of all contacts regardless of verification status."
+        }
+      ],
+      "parent": "people",
+      "children": [],
+      "related": [
+        "people.person",
+        "outbound.signals"
+      ],
+      "capabilities": [
+        "people"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/export.py",
+          "sha": "d4b88db27120574e477fbd8a4490661025d243a4"
+        },
+        {
+          "path": "sellbird/importer.py",
+          "sha": "3c786fb54cad0aec8e5f8d79bc234e77459910b9"
+        },
+        {
+          "path": "sellbird/models/prospect.py",
+          "sha": "376506592eabe936593e5ca53fdbfa407bea9f8e"
+        },
+        {
+          "path": "sellbird/deals.py",
+          "sha": "7e5dab06b48b444d4f5f9ef1aa80efdf376b2bb6"
+        }
+      ]
+    },
+    {
+      "id": "people.companies",
+      "title": "Companies",
+      "kind": "surface",
+      "screens": [
+        "companies"
+      ],
+      "path": "People → Companies",
+      "availability": "Available in People.",
+      "intents": [
+        "companies list",
+        "company fit score",
+        "export company register",
+        "company profile"
+      ],
+      "summary": "Organizations Sellbird has researched, ranked best-fit first, with contacts and CSV register export.",
+      "details": "Click any company to inspect its profile, website observations, fit score breakdown, and associated decision-makers.",
+      "controls": [
+        {
+          "label": "Export register",
+          "effect": "Downloads the researched company register as CSV."
+        }
+      ],
+      "parent": "people",
+      "children": [],
+      "related": [
+        "outbound.discover",
+        "outbound.signals"
+      ],
+      "capabilities": [
+        "people"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/register.py",
+          "sha": "f07a8a2f94ba5d5b4f4fcdc23901920e43fd94cc"
+        },
+        {
+          "path": "sellbird/models/company.py",
+          "sha": "0c261d059dc86cc87022d11684f8bfa4b30b7fbf"
+        }
+      ]
+    },
+    {
+      "id": "people.person",
+      "title": "Person Detail",
+      "kind": "surface",
+      "screens": [
+        "person"
+      ],
+      "path": "People → Click any person",
+      "availability": "Opened from any contact row.",
+      "intents": [
+        "contact details",
+        "person history",
+        "prospect stage",
+        "deal stage"
+      ],
+      "summary": "Detailed profile for one contact showing company context, verification status, outreach history, and stage.",
+      "details": "Consolidates everything known about a person alongside email threads, notes, and deal stage updates.",
+      "controls": [],
+      "parent": "people",
+      "children": [],
+      "related": [
+        "people.prospects",
+        "outbound.conversations"
+      ],
+      "capabilities": [
+        "people"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/web/app.js",
+          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+        },
+        {
+          "path": "sellbird/deals.py",
+          "sha": "7e5dab06b48b444d4f5f9ef1aa80efdf376b2bb6"
+        }
+      ]
+    }
+  ]
+}

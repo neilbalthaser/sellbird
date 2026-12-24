@@ -1,0 +1,444 @@
+{
+  "nodes": [
+    {
+      "id": "outbound",
+      "title": "Outbound",
+      "kind": "surface",
+      "screens": [],
+      "path": "Outbound",
+      "availability": "Available in the bottom navigation dock.",
+      "intents": [
+        "outbound outreach",
+        "cold email queue",
+        "outbound tabs",
+        "how does outbound work"
+      ],
+      "summary": "Workspace for approving outbound email drafts, handling replies, managing campaigns, finding businesses, confirming signals, and drafting social posts.",
+      "details": "Groups all proactive outreach screens under six top pills: Waiting for you (Outbox), Replies, Campaigns, Find businesses, Signals, and Social. Nothing sends by default without your explicit approval.",
+      "controls": [
+        {
+          "label": "Waiting for you / Replies / Campaigns / Find businesses / Signals / Social",
+          "effect": "Switches between outbound queues, discovery, signals, and social drafts."
+        }
+      ],
+      "parent": null,
+      "children": [
+        "outbound.outbox",
+        "outbound.conversations",
+        "outbound.campaigns",
+        "outbound.discover",
+        "outbound.signals",
+        "outbound.social"
+      ],
+      "related": [
+        "people",
+        "setup.inboxes"
+      ],
+      "capabilities": [
+        "workspace",
+        "outreach"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/web/app.js",
+          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+        }
+      ]
+    },
+    {
+      "id": "outbound.outbox",
+      "title": "Waiting for You (Outbox)",
+      "kind": "surface",
+      "screens": [
+        "outbox"
+      ],
+      "path": "Outbound → Waiting for you",
+      "availability": "Available in Outbound.",
+      "intents": [
+        "outbox",
+        "waiting for you",
+        "approve draft email",
+        "reject draft",
+        "held email",
+        "pre-send gate",
+        "send window",
+        "why is my email held"
+      ],
+      "summary": "One-at-a-time decisions desk where outgoing first emails, follow-ups, and replies wait for your approval.",
+      "details": "Each draft passes a deterministic pre-send gate checking merge tags, banned phrases, length, link limits, recipient match, and optional Precleared compliance checks before sending. In autopilot mode, messages with unfamiliar links, unknown phone numbers, or payment requests are held back for manual review. Approved cold emails respect each recipient's local business-hours send window.",
+      "controls": [
+        {
+          "label": "Approve (A) / Reject (R)",
+          "effect": "Approves the draft for delivery or rejects it from the queue."
+        },
+        {
+          "label": "Previous / Next (K / J)",
+          "effect": "Steps through queued drafts one decision at a time."
+        },
+        {
+          "label": "Turn off autopilot",
+          "effect": "Appears when autopilot is active; immediately reverts un-sent autopilot approvals to Waiting for you."
+        }
+      ],
+      "parent": "outbound",
+      "children": [],
+      "related": [
+        "outbound.conversations",
+        "setup.limits",
+        "setup.settings"
+      ],
+      "capabilities": [
+        "workspace",
+        "outreach"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/gate.py",
+          "sha": "762247dba6a1a911d86f17a9fdfdc8acd8a14e7f"
+        },
+        {
+          "path": "sellbird/send_window.py",
+          "sha": "a9151bb9c458bedf0f8fedf740b8c82d038bee79"
+        },
+        {
+          "path": "sellbird/send_hooks.py",
+          "sha": "326ea21d7b362ea0a48c920529ded19f404f0bcd"
+        },
+        {
+          "path": "sellbird/sending_mode.py",
+          "sha": "938c3aa46c22dae59fb715df4bf313d250682dee"
+        },
+        {
+          "path": "sellbird/email_style.py",
+          "sha": "a08a4a65c71a264b38f2ee3da4585b8e89db41a4"
+        },
+        {
+          "path": "sellbird/humanize.py",
+          "sha": "f6f16d9ed2e66154649abb2ce7135d4212af8709"
+        },
+        {
+          "path": "sellbird/integrations/precleared.py",
+          "sha": "ef62eaf17d318729f3e5e113c8c9a48e96744f31"
+        },
+        {
+          "path": "sellbird/integrations/signature.py",
+          "sha": "49e025bc56e695c7315d9630239eeefd1c488cec"
+        },
+        {
+          "path": "sellbird/agents/sender.py",
+          "sha": "f2ed959b08c7cca531e531f974d5096af0e4c456"
+        },
+        {
+          "path": "sellbird/agents/writer.py",
+          "sha": "e608a425c0066e0da39b0f15025599daddfe5ca8"
+        },
+        {
+          "path": "sellbird/site_facts.py",
+          "sha": "a20a088eca95d03d78d59a0183d5cf5d087d7866"
+        },
+        {
+          "path": "sellbird/handoff.py",
+          "sha": "e691ec8aaf50474d1e05385fd539ba824043af97"
+        }
+      ]
+    },
+    {
+      "id": "outbound.conversations",
+      "title": "Replies",
+      "kind": "surface",
+      "screens": [
+        "conversations"
+      ],
+      "path": "Outbound → Replies",
+      "availability": "Available in Outbound.",
+      "intents": [
+        "outreach replies",
+        "reply threads",
+        "objection handling",
+        "interested reply",
+        "conversations"
+      ],
+      "summary": "Shows every reply to your outreach and how Sellbird classified and responded to the thread.",
+      "details": "Incoming replies are matched to the sending inbox that started the conversation, analyzed for intent and objections, and paired with drafted follow-up answers that wait in Waiting for you (Outbox) unless autopilot is enabled. Booking replies follow your configured meeting offer.",
+      "controls": [
+        {
+          "label": "Thread Row",
+          "effect": "Opens the full message history and status for that conversation."
+        }
+      ],
+      "parent": "outbound",
+      "children": [],
+      "related": [
+        "outbound.outbox",
+        "calendar",
+        "setup.company"
+      ],
+      "capabilities": [
+        "people",
+        "outreach"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/agents/handler.py",
+          "sha": "d37c41193932a4722e3bc92db4338751afeb7d0d"
+        },
+        {
+          "path": "sellbird/booking.py",
+          "sha": "c8bd0310e6375d663d13b43ab5f56ce84e501385"
+        },
+        {
+          "path": "sellbird/models/conversation.py",
+          "sha": "727b09e30dc486ef7f2094688b38763583fe9cf8"
+        }
+      ]
+    },
+    {
+      "id": "outbound.campaigns",
+      "title": "Campaigns",
+      "kind": "surface",
+      "screens": [
+        "campaigns"
+      ],
+      "path": "Outbound → Campaigns",
+      "availability": "Available in Outbound.",
+      "intents": [
+        "email campaigns",
+        "outreach sequences",
+        "campaign progress",
+        "follow-up sequence"
+      ],
+      "summary": "Lists multi-step email sequences Sellbird has written and tracks progress across enrolled prospects.",
+      "details": "Each campaign groups personalized first emails and follow-ups, showing send counts, replies, and completion status.",
+      "controls": [
+        {
+          "label": "Campaign Row",
+          "effect": "Inspects campaign sequence steps and performance metrics."
+        }
+      ],
+      "parent": "outbound",
+      "children": [],
+      "related": [
+        "outbound.outbox",
+        "numbers"
+      ],
+      "capabilities": [
+        "workspace",
+        "outreach"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/models/campaign.py",
+          "sha": "70a22f099a4b757f309736e850cdeda38ed515c9"
+        },
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        }
+      ]
+    },
+    {
+      "id": "outbound.discover",
+      "title": "Find Businesses",
+      "kind": "surface",
+      "screens": [
+        "discover"
+      ],
+      "path": "Outbound → Find businesses",
+      "availability": "Available in Outbound.",
+      "intents": [
+        "find businesses",
+        "discover prospects",
+        "estimate discovery cost",
+        "openstreetmap prospecting",
+        "yc startups",
+        "recently funded companies",
+        "companies hiring"
+      ],
+      "summary": "Finds businesses matching your ICP using free OpenStreetMap or optional paid search sources, with mandatory cost estimates before running.",
+      "details": "Nothing runs or spends money until you press Estimate cost and then start discovery. Supports presets for ICP industries, YC startups, accelerator startups, recently funded companies, and companies hiring for your target roles, plus a spend cap.",
+      "controls": [
+        {
+          "label": "Look for",
+          "effect": "Chooses ICP industries or startup/funding/hiring discovery presets."
+        },
+        {
+          "label": "Cities / Results per query / Search depth / Spend cap ($)",
+          "effect": "Scopes locations, result volume, and maximum spend."
+        },
+        {
+          "label": "Estimate cost",
+          "effect": "Calculates projected cost before enabling the Run button."
+        },
+        {
+          "label": "Run / Stop",
+          "effect": "Starts or stops the discovery pipeline."
+        }
+      ],
+      "parent": "outbound",
+      "children": [],
+      "related": [
+        "outbound.signals",
+        "people.companies"
+      ],
+      "capabilities": [
+        "outreach"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/pipeline.py",
+          "sha": "d876079880ee42df575a9df917d0815b5d4c0d9a"
+        },
+        {
+          "path": "sellbird/collectors/discover.py",
+          "sha": "d22cf707379432db4a06acc4d7a68e3483a83335"
+        },
+        {
+          "path": "sellbird/collectors/profile.py",
+          "sha": "23cfe6aafa311f390e1207d7ed9e9bda8d681738"
+        },
+        {
+          "path": "sellbird/collectors/people.py",
+          "sha": "51138ea22e5aace1aa3c94202ec24ccb0523bf32"
+        },
+        {
+          "path": "sellbird/collectors/qualify.py",
+          "sha": "6e49c59b7868d31338f007d850db6c84b87b6276"
+        },
+        {
+          "path": "sellbird/collectors/query_planner.py",
+          "sha": "44956584f5edc126b2b74cad936c16edc7b64624"
+        },
+        {
+          "path": "sellbird/collectors/ats.py",
+          "sha": "2c804ba4d6e4548e441ec38aa06ceffc10041661"
+        },
+        {
+          "path": "sellbird/agents/scout.py",
+          "sha": "27a995c824bc1972b85077a7a1fbd021651c7a69"
+        },
+        {
+          "path": "sellbird/integrations/tech_detect.py",
+          "sha": "9fefa96a1c596ad510eca2274071b750ad4ab429"
+        },
+        {
+          "path": "sellbird/integrations/email_finder.py",
+          "sha": "778c87857b582b2605655002beca0dcbb1a69a85"
+        },
+        {
+          "path": "sellbird/startups.py",
+          "sha": "01d5075711703be28a13da98f86949316f9020d9"
+        },
+        {
+          "path": "sellbird/fit.py",
+          "sha": "b533befd18a1c2182cd23afd9e6e08e1350c2eb9"
+        },
+        {
+          "path": "sellbird/recommended.py",
+          "sha": "8b3e61ee6f1eab7d822fdf42e7d683152e214b91"
+        }
+      ]
+    },
+    {
+      "id": "outbound.signals",
+      "title": "Signals",
+      "kind": "surface",
+      "screens": [
+        "signals"
+      ],
+      "path": "Outbound → Signals",
+      "availability": "Available in Outbound.",
+      "intents": [
+        "buying signals",
+        "confirm signals",
+        "cohort builder",
+        "disqualifying signals",
+        "icp signals"
+      ],
+      "summary": "Confirmation gate for buying and disqualifying signals plus a live cohort query builder.",
+      "details": "Your agent proposes signals tailored to what you sell; nothing is collected until you confirm which signals count. The Cohort builder lets you pick required and disqualifying signals to see how many researched companies match right now.",
+      "controls": [
+        {
+          "label": "Ask your agent to suggest signals",
+          "effect": "Prompts your connected agent to propose relevant signals from your offer."
+        },
+        {
+          "label": "Signal Toggle",
+          "effect": "Confirms or disables collection for each proposed signal."
+        },
+        {
+          "label": "Cohort builder",
+          "effect": "Filters companies by required and disqualifying signals in real time."
+        }
+      ],
+      "parent": "outbound",
+      "children": [],
+      "related": [
+        "outbound.discover",
+        "people.companies"
+      ],
+      "capabilities": [
+        "outreach"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/signals.py",
+          "sha": "846186f48918d756e354be09310b7be161638c11"
+        },
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        }
+      ]
+    },
+    {
+      "id": "outbound.social",
+      "title": "Social",
+      "kind": "surface",
+      "screens": [
+        "social"
+      ],
+      "path": "Outbound → Social",
+      "availability": "Available in Outbound.",
+      "intents": [
+        "social playbooks",
+        "draft linkedin post",
+        "social post drafts",
+        "approve social post"
+      ],
+      "summary": "Manages social playbooks and drafts social posts that wait for your manual approval and posting.",
+      "details": "Sellbird never posts to social networks on your behalf and stores no social logins here. Enable playbooks, review drafted posts, approve or skip them, and copy approved text to post yourself.",
+      "controls": [
+        {
+          "label": "Playbook Toggle",
+          "effect": "Turns individual social content playbooks on or off."
+        },
+        {
+          "label": "Approve / Skip",
+          "effect": "Approves or discards each drafted social post."
+        }
+      ],
+      "parent": "outbound",
+      "children": [],
+      "related": [
+        "inbound.mentions"
+      ],
+      "capabilities": [
+        "social"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/social.py",
+          "sha": "56e4ab02017ecbbf82c4611474f3488fe32bcc8a"
+        },
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        }
+      ]
+    }
+  ]
+}

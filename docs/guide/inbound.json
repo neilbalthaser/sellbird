@@ -1,0 +1,234 @@
+{
+  "nodes": [
+    {
+      "id": "inbound",
+      "title": "Inbound",
+      "kind": "surface",
+      "screens": [],
+      "path": "Inbound",
+      "availability": "Available in the bottom navigation dock.",
+      "intents": [
+        "inbound leads",
+        "inbound tabs",
+        "web form leads",
+        "inbound messages"
+      ],
+      "summary": "Workspace for reviewing inbound leads, drafted SMS texts, and brand mentions.",
+      "details": "Groups Leads, Texts, and Mentions under one dock tab so people reaching out to you or talking about your category are reviewed in one place.",
+      "controls": [
+        {
+          "label": "Leads / Texts / Mentions",
+          "effect": "Switches between inbound leads, SMS drafts, and brand mention alerts."
+        }
+      ],
+      "parent": null,
+      "children": [
+        "inbound.leads",
+        "inbound.texts",
+        "inbound.mentions",
+        "inbound.mentionsetup"
+      ],
+      "related": [
+        "people",
+        "setup.texting"
+      ],
+      "capabilities": [
+        "people",
+        "social"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/web/app.js",
+          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+        }
+      ]
+    },
+    {
+      "id": "inbound.leads",
+      "title": "Leads",
+      "kind": "surface",
+      "screens": [
+        "leads"
+      ],
+      "path": "Inbound → Leads",
+      "availability": "Available in Inbound.",
+      "intents": [
+        "inbound leads",
+        "form submissions",
+        "lead answer draft",
+        "dismiss lead"
+      ],
+      "summary": "Tracks people who came to you through web forms or manual entries, each with a drafted first reply awaiting review.",
+      "details": "Sellbird recognizes incoming form notification emails, extracts the lead's details, drafts a first answer, and holds it for your approval before sending.",
+      "controls": [
+        {
+          "label": "Review answer",
+          "effect": "Opens the drafted response in Waiting for you (Outbox)."
+        },
+        {
+          "label": "Dismiss",
+          "effect": "Removes an irrelevant or spam lead from the queue."
+        }
+      ],
+      "parent": "inbound",
+      "children": [],
+      "related": [
+        "outbound.outbox",
+        "inbound.mentions"
+      ],
+      "capabilities": [
+        "people"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/leads.py",
+          "sha": "da3b270400cf92de344cff18d39a02d92b6b6af7"
+        },
+        {
+          "path": "sellbird/form_mail.py",
+          "sha": "b100345829315ad4cdfd94a402cba7ad2cd6b9da"
+        }
+      ]
+    },
+    {
+      "id": "inbound.texts",
+      "title": "Texts",
+      "kind": "surface",
+      "screens": [
+        "texts"
+      ],
+      "path": "Inbound → Texts",
+      "availability": "Available in Inbound; sending requires Twilio configured in Set up → Texting and consent.",
+      "intents": [
+        "sms texts",
+        "approve text message",
+        "twilio sms queue",
+        "text message drafts"
+      ],
+      "summary": "Queue of drafted SMS text messages awaiting approval before sending via your own Twilio number.",
+      "details": "Before any text leaves, Sellbird verifies recorded consent, checks the do-not-contact list, and enforces quiet hours in code.",
+      "controls": [
+        {
+          "label": "Approve / Reject",
+          "effect": "Approves a drafted SMS for delivery or discards it."
+        },
+        {
+          "label": "Set up texting",
+          "effect": "Jumps to Twilio and consent configuration."
+        }
+      ],
+      "parent": "inbound",
+      "children": [],
+      "related": [
+        "setup.texting"
+      ],
+      "capabilities": [
+        "outreach"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/texting.py",
+          "sha": "c5d483820ae374704871becb10d8d84331354686"
+        },
+        {
+          "path": "sellbird/integrations/twilio.py",
+          "sha": "1e62377525d5622b6eda4a289546006eabc73041"
+        }
+      ]
+    },
+    {
+      "id": "inbound.mentions",
+      "title": "Mentions",
+      "kind": "surface",
+      "screens": [
+        "mentions"
+      ],
+      "path": "Inbound → Mentions",
+      "availability": "Available in Inbound.",
+      "intents": [
+        "brand mentions",
+        "competitor mentions",
+        "social listening",
+        "turn mention into lead"
+      ],
+      "summary": "Lists places where people wrote about your brand, a competitor, or your topic so you can turn them into leads or copy a reply.",
+      "details": "Sellbird checks public sources periodically without logging in to social accounts and never posts replies automatically.",
+      "controls": [
+        {
+          "label": "What is watched",
+          "effect": "Opens Brand mentions setup to manage watched terms and sources."
+        },
+        {
+          "label": "Make lead / Copy reply / Skip",
+          "effect": "Converts a mention to an inbound lead, copies a reply draft, or skips it."
+        }
+      ],
+      "parent": "inbound",
+      "children": [],
+      "related": [
+        "inbound.mentionsetup",
+        "inbound.leads",
+        "outbound.social"
+      ],
+      "capabilities": [
+        "social"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/mentions.py",
+          "sha": "7a844fccfe05a0ef7b77839ab48f0870e49ba522"
+        }
+      ]
+    },
+    {
+      "id": "inbound.mentionsetup",
+      "title": "Brand Mentions Setup",
+      "kind": "setting",
+      "screens": [
+        "mentionsetup"
+      ],
+      "path": "Inbound → Mentions → What is watched",
+      "availability": "Available from Mentions.",
+      "intents": [
+        "what is watched",
+        "add brand watch",
+        "mention sources",
+        "check mentions now"
+      ],
+      "summary": "Configures the brand names, competitors, and topic phrases Sellbird watches across public sources.",
+      "details": "Add or toggle watched terms and sources. Runs a few times a day without signing in to any social account, and supports manual checks on demand.",
+      "controls": [
+        {
+          "label": "Check now",
+          "effect": "Runs an immediate scan for new mentions across enabled sources."
+        },
+        {
+          "label": "Watch Controls",
+          "effect": "Adds, toggles, or removes watched terms and sources."
+        }
+      ],
+      "parent": "inbound",
+      "children": [],
+      "related": [
+        "inbound.mentions"
+      ],
+      "capabilities": [
+        "social"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/mentions.py",
+          "sha": "7a844fccfe05a0ef7b77839ab48f0870e49ba522"
+        },
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        }
+      ]
+    }
+  ]
+}

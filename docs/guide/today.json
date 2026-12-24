@@ -1,0 +1,155 @@
+{
+  "nodes": [
+    {
+      "id": "today",
+      "title": "Today",
+      "kind": "surface",
+      "screens": [
+        "today"
+      ],
+      "path": "Today",
+      "availability": "Available in the bottom navigation dock.",
+      "intents": [
+        "sellbird today",
+        "needs you",
+        "finish setting up",
+        "what needs my attention",
+        "daily outreach summary",
+        "outreach status overview"
+      ],
+      "summary": "Home view showing what is waiting on you, remaining setup steps, key outreach metrics, and recent agent activity.",
+      "details": "Today surfaces KPI tiles at the top (clickable into detailed metric charts), a Finish setting up checklist until core configuration is complete, a Needs you queue covering pending drafts, replies, leads, and alerts, and the latest lines from What your agent did.",
+      "controls": [
+        {
+          "label": "KPI Tiles",
+          "effect": "Opens the corresponding metric trend view over time with underlying records."
+        },
+        {
+          "label": "Finish setting up",
+          "effect": "Lists remaining setup actions with direct links into Set up."
+        },
+        {
+          "label": "Needs you",
+          "effect": "Jumps directly to waiting approvals, replies, leads, or paused alerts."
+        },
+        {
+          "label": "Show all",
+          "effect": "Opens the full chronological action and decision log."
+        }
+      ],
+      "parent": null,
+      "children": [
+        "today.stat",
+        "today.log"
+      ],
+      "related": [
+        "outbound.outbox",
+        "setup.controls"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/web/app.js",
+          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+        },
+        {
+          "path": "sellbird/dashboard.py",
+          "sha": "e4d11e753d6d5137ff2c0652df92bd8ec148add8"
+        }
+      ]
+    },
+    {
+      "id": "today.stat",
+      "title": "Metric Trend View",
+      "kind": "surface",
+      "screens": [
+        "stat"
+      ],
+      "path": "Today → Click any KPI tile",
+      "availability": "Opened from any metric card on Today.",
+      "intents": [
+        "metric trend",
+        "people found chart",
+        "emails sent chart",
+        "outreach metric history"
+      ],
+      "summary": "Shows one outreach metric over time with a chart, selectable date range, and the underlying records.",
+      "details": "Clicking a KPI tile on Today opens a focused view tracking that metric day by day alongside the matching prospect, email, or reply rows behind the count.",
+      "controls": [
+        {
+          "label": "Date Range Selector",
+          "effect": "Adjusts the time window plotted on the metric chart."
+        }
+      ],
+      "parent": "today",
+      "children": [],
+      "related": [
+        "numbers"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/web/app.js",
+          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+        },
+        {
+          "path": "sellbird/state.py",
+          "sha": "f3619fdaaf108048474c127bc7a48f9f6254856d"
+        }
+      ]
+    },
+    {
+      "id": "today.log",
+      "title": "What Your Agent Did",
+      "kind": "surface",
+      "screens": [
+        "log"
+      ],
+      "path": "Today → Show all",
+      "availability": "Available from Today.",
+      "intents": [
+        "what your agent did",
+        "outreach audit log",
+        "decision history",
+        "agent action log"
+      ],
+      "summary": "Unified record of actions taken by your agent and every approval or rejection decision you made.",
+      "details": "Every line is backed by a persisted database record so you can audit prospecting runs, drafted emails, approvals, skips, and setting changes in order.",
+      "controls": [],
+      "parent": "today",
+      "children": [],
+      "related": [
+        "setup.activity"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/web/app.js",
+          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+        },
+        {
+          "path": "sellbird/state.py",
+          "sha": "f3619fdaaf108048474c127bc7a48f9f6254856d"
+        }
+      ]
+    }
+  ]
+}

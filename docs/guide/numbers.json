@@ -1,0 +1,93 @@
+{
+  "nodes": [
+    {
+      "id": "numbers",
+      "title": "Numbers",
+      "kind": "surface",
+      "screens": [
+        "numbers"
+      ],
+      "path": "Numbers → Overview",
+      "availability": "Available in the bottom navigation dock.",
+      "intents": [
+        "outreach numbers",
+        "outreach analytics",
+        "reply rate",
+        "campaign metrics",
+        "weekly stats"
+      ],
+      "summary": "Tracks people found, emails sent, and replies week by week and by campaign.",
+      "details": "Overview aggregates outreach funnel performance across time and campaigns. Switch to Model usage for AI call and token accounting.",
+      "controls": [
+        {
+          "label": "Overview / Model usage",
+          "effect": "Switches between outreach results and AI usage metrics."
+        }
+      ],
+      "parent": null,
+      "children": [
+        "numbers.usage"
+      ],
+      "related": [
+        "today.stat",
+        "outbound.campaigns"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/agents/analyst.py",
+          "sha": "d66e026c95d2f9ef402094c1e6c1820fdc66f2fe"
+        },
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        }
+      ]
+    },
+    {
+      "id": "numbers.usage",
+      "title": "Model Usage",
+      "kind": "surface",
+      "screens": [
+        "usage"
+      ],
+      "path": "Numbers → Model usage",
+      "availability": "Available in Numbers.",
+      "intents": [
+        "model usage",
+        "token usage",
+        "ai call counts",
+        "daily model budget",
+        "quota gauge"
+      ],
+      "summary": "Breaks down model calls and tokens by provider, agent, and task, with daily budget and quota visibility.",
+      "details": "Displays call counts, token totals, daily trends, and subscription quota headroom when supported by the active brain provider.",
+      "controls": [],
+      "parent": "numbers",
+      "children": [],
+      "related": [
+        "setup.limits",
+        "setup.controls"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/usage.py",
+          "sha": "13fa681f49815979e0114231e343848c526392c2"
+        },
+        {
+          "path": "sellbird/integrations/quota.py",
+          "sha": "00b22a80a3148f2249e1a4f7bdb6ea80f099f357"
+        },
+        {
+          "path": "sellbird/brain.py",
+          "sha": "6a90957eb6b2cbfa9ce82082141b0cd815da905d"
+        }
+      ]
+    }
+  ]
+}

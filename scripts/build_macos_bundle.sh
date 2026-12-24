@@ -111,6 +111,9 @@ HEAD_COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 echo "==> Building ${ARTIFACT_PREFIX} engine v${ENGINE_VERSION} (commit ${HEAD_COMMIT:0:12})"
 
 # 1. Preconditions
+if [[ -f "$REPO_ROOT/scripts/verify_guide.py" ]]; then
+    python3 "$REPO_ROOT/scripts/verify_guide.py"
+fi
 if [[ "$ALLOW_DIRTY" -eq 0 ]]; then
     if [[ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]]; then
         echo "ERROR: Working tree is dirty. Commit or stash changes before a release build (or pass --allow-dirty for local smoke)." >&2
@@ -451,6 +454,7 @@ for rel in (
     "web/fonts/jetbrains-mono-medium.woff2",
     "web/fonts/OFL-GoogleSans.txt",
     "web/fonts/OFL-JetBrainsMono.txt",
+    "guide/app_guide.json",
 ):
     p = pkg_dir / rel
     assert p.is_file(), f"Missing packaged web asset in wheel: {p}"
@@ -487,7 +491,7 @@ PYEOF
     cp "$SRC_STAGE/pyproject.toml" "$WHEEL_TEST_RUN/pyproject.toml"
     cp "$SRC_STAGE/tests/__init__.py" "$WHEEL_TEST_RUN/tests/__init__.py"
     cp "$SRC_STAGE/tests/conftest.py" "$WHEEL_TEST_RUN/tests/conftest.py"
-    for tf in test_workspace_cli.py test_brain_provider.py test_dashboard_signals.py test_dashboard_opt_out.py test_dashboard_conversations.py; do
+    for tf in test_workspace_cli.py test_guide.py test_brain_provider.py test_dashboard_signals.py test_dashboard_opt_out.py test_dashboard_conversations.py; do
         [[ -f "$SRC_STAGE/tests/$tf" ]] && cp "$SRC_STAGE/tests/$tf" "$WHEEL_TEST_RUN/tests/$tf"
     done
     (
@@ -535,6 +539,10 @@ run_smoke_cli() {
 VER_OUT="$(run_smoke_cli workspace version --json)"
 python3 -c "import json, sys; d = json.loads(sys.argv[1]); assert d['contract_version'] == int(sys.argv[2]); assert d['commit'] == sys.argv[3]" \
     "$VER_OUT" "$CONTRACT_VERSION" "$HEAD_COMMIT"
+
+GUIDE_OUT="$(run_smoke_cli workspace guide --json)"
+python3 -c "import json, sys; d = json.loads(sys.argv[1]); assert d['schema_version'] == 1 and len(d['nodes']) >= 7; assert all('source_files' not in n for n in d['nodes'])" \
+    "$GUIDE_OUT"
 
 INIT_OUT="$(run_smoke_cli workspace init --company "Smoke Test Co" --sender "Tester" --json)"
 python3 -c "import json, sys; d = json.loads(sys.argv[1]); assert d['ok'] is True" "$INIT_OUT"

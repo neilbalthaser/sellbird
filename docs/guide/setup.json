@@ -1,0 +1,711 @@
+{
+  "nodes": [
+    {
+      "id": "setup",
+      "title": "Set up",
+      "kind": "surface",
+      "screens": [
+        "setup"
+      ],
+      "path": "Set up",
+      "availability": "Available in the bottom navigation dock.",
+      "intents": [
+        "outreach setup",
+        "configure sellbird",
+        "setup checklist",
+        "sending setup"
+      ],
+      "summary": "Central hub for company positioning, inboxes, sending settings, engine controls, compliance, webhooks, agent access, and help.",
+      "details": "Shows configuration status for every part of Sellbird and links to each setup panel.",
+      "controls": [],
+      "parent": null,
+      "children": [
+        "setup.suite",
+        "setup.company",
+        "setup.inboxes",
+        "setup.settings",
+        "setup.controls",
+        "setup.activity",
+        "setup.events",
+        "setup.texting",
+        "setup.records",
+        "setup.neveremail",
+        "setup.limits",
+        "setup.agent",
+        "setup.help"
+      ],
+      "related": [
+        "today"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/setup.py",
+          "sha": "7e94d2c411efffb149a7bc8f2aa0d97acdd71e28"
+        },
+        {
+          "path": "sellbird/config.py",
+          "sha": "166c140eea0dc55bc62cc3e502a2f8678a9c21e8"
+        },
+        {
+          "path": "sellbird/secrets.py",
+          "sha": "b069ac51cdbbfcaaee9905f9b99841cb18fb828f"
+        },
+        {
+          "path": "sellbird/brand.py",
+          "sha": "c90a313879c56b9d883d18f0ed5cac9bfc511a19"
+        },
+        {
+          "path": "sellbird/workspace_cli.py",
+          "sha": "c80c8a7358e939c7f5a6697ac4d3cbdcea3f13c6"
+        },
+        {
+          "path": "sellbird/cli.py",
+          "sha": "376629208c34cd367bdd37b5d419b7ef0f70a01b"
+        }
+      ]
+    },
+    {
+      "id": "setup.suite",
+      "title": "Everything Sellbird Does",
+      "kind": "surface",
+      "screens": [
+        "suite"
+      ],
+      "path": "Set up → Everything Sellbird does",
+      "availability": "Available in Set up.",
+      "intents": [
+        "everything it does",
+        "feature overview",
+        "what features are enabled",
+        "suite status"
+      ],
+      "summary": "Overview of every capability in the suite, what it does, and whether it is configured.",
+      "details": "Provides one-click shortcuts to finish setting up or inspect each capability.",
+      "controls": [],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "setup"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/web/app.js",
+          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+        }
+      ]
+    },
+    {
+      "id": "setup.company",
+      "title": "Your Company",
+      "kind": "setting",
+      "screens": [
+        "company"
+      ],
+      "path": "Set up → Your company",
+      "availability": "Available in Set up.",
+      "intents": [
+        "your company",
+        "product training",
+        "train from website",
+        "offer strategy",
+        "ideal customer profile",
+        "icp settings"
+      ],
+      "summary": "Configures what you sell, who you sell to, the offer every first email ends with, and who messages are sent from.",
+      "details": "Supports training product knowledge from a website URL (with optional Cloudflare Browser Rendering for JavaScript-heavy sites), editing ICP fields, and proposing or previewing your primary/entry offer and booking method.",
+      "controls": [
+        {
+          "label": "Offer Editor",
+          "effect": "Suggests, previews, proposes, and saves your first-email offer and booking preferences."
+        },
+        {
+          "label": "Company Training",
+          "effect": "Learns product details from your website and saves them into workspace knowledge."
+        }
+      ],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "outbound.outbox",
+        "outbound.signals"
+      ],
+      "capabilities": [
+        "workspace",
+        "outreach"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/offer.py",
+          "sha": "ef3318ff90b4b9390b4a61e2a9b85e97bd7bb4ea"
+        },
+        {
+          "path": "sellbird/trainer.py",
+          "sha": "347d43ed9831759f765d0f113014fd5cff649b68"
+        }
+      ]
+    },
+    {
+      "id": "setup.inboxes",
+      "title": "Inboxes",
+      "kind": "setting",
+      "screens": [
+        "inboxes"
+      ],
+      "path": "Set up → Inboxes",
+      "availability": "Available in Set up.",
+      "intents": [
+        "sending inboxes",
+        "add inbox",
+        "multiple mailboxes",
+        "warmup schedule",
+        "trulyinbox",
+        "daily inbox cap"
+      ],
+      "summary": "Manages the sending email addresses Sellbird uses, their daily cold-email caps, warmup ramp, and reply routing.",
+      "details": "Each inbox sends a limited number of cold emails per day so you can scale safely across multiple addresses. Replies stay on the inbox that started the thread. Supports unmanaged Sal Mail accounts as well as Gmail, Microsoft 365, SMTP/IMAP, and warmup monitoring.",
+      "controls": [
+        {
+          "label": "Add inbox",
+          "effect": "Connects a dedicated sending mailbox and assigns its daily cap and warmup settings."
+        }
+      ],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "setup.records",
+        "setup.settings"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/mailboxes.py",
+          "sha": "2fde1adf2ea299d710f643e4d2efde6815f7515e"
+        },
+        {
+          "path": "sellbird/inbox_routes.py",
+          "sha": "fc941b9401e896798882ef2f4478b8c82892ac78"
+        },
+        {
+          "path": "sellbird/inbox_cli.py",
+          "sha": "522c7fab184e09a2ac8a04c20254e63094bcb5df"
+        },
+        {
+          "path": "sellbird/integrations/mail_provider.py",
+          "sha": "a32e9d38790d197357e266af63fe5654a1fd5003"
+        },
+        {
+          "path": "sellbird/integrations/sal_mail.py",
+          "sha": "dfa0a3f6091e6356a6dc55451bed458d88a84cf7"
+        },
+        {
+          "path": "sellbird/integrations/gmail.py",
+          "sha": "589c68b7a4e6e7efa2f3fa7812f8ab8e0cf289fa"
+        },
+        {
+          "path": "sellbird/integrations/microsoft.py",
+          "sha": "deb467a5892bead111ebdc838ac878166d88ab0a"
+        },
+        {
+          "path": "sellbird/integrations/smtp_mail.py",
+          "sha": "b5cb8e772741276f85d056e789f98d3d7e38e059"
+        },
+        {
+          "path": "sellbird/integrations/instantly.py",
+          "sha": "3553fcfdd438fb733071144c130312bba0a03c0a"
+        },
+        {
+          "path": "sellbird/integrations/trulyinbox.py",
+          "sha": "98dd87f3f037a32f509b4348936f591fc8ffd2ce"
+        }
+      ]
+    },
+    {
+      "id": "setup.settings",
+      "title": "Sending and Keys",
+      "kind": "setting",
+      "screens": [
+        "settings"
+      ],
+      "path": "Set up → Sending and keys",
+      "availability": "Available in Set up.",
+      "intents": [
+        "sending and keys",
+        "approval mode",
+        "autopilot mode",
+        "email verifier api key",
+        "reoon zerobounce hunter",
+        "linkedin credentials",
+        "cloudflare browser rendering"
+      ],
+      "summary": "Configures Approval vs Autopilot sending mode, email provider settings, verifier API keys, LinkedIn credentials, and Cloudflare Browser Rendering.",
+      "details": "Credentials stay local to the workspace. At least one email verifier (Reoon, ZeroBounce, or Hunter) is strongly recommended so discovered addresses do not remain unverified guesses. LinkedIn requires the optional headless Chromium browser add-on.",
+      "controls": [
+        {
+          "label": "Approval / Autopilot",
+          "effect": "Switches whether drafts wait for individual approval or send automatically (requires typing 'autopilot' to enable)."
+        },
+        {
+          "label": "Save verification keys",
+          "effect": "Saves Reoon, ZeroBounce, or Hunter API keys for address verification."
+        },
+        {
+          "label": "Save LinkedIn",
+          "effect": "Stores LinkedIn credentials for automated prospecting."
+        },
+        {
+          "label": "Save Cloudflare",
+          "effect": "Stores Account ID and API token for JS-rendered website crawling during training."
+        }
+      ],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "setup.inboxes",
+        "setup.limits",
+        "outbound.outbox"
+      ],
+      "capabilities": [
+        "workspace",
+        "outreach"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/integrations/linkedin.py",
+          "sha": "a0fb3a07360c51d97407cc2c129d193ee080fae9"
+        },
+        {
+          "path": "sellbird/dashboard_auth.py",
+          "sha": "50fef6497d171cfdd6f447423d665b61ebb427a5"
+        }
+      ]
+    },
+    {
+      "id": "setup.controls",
+      "title": "Engine",
+      "kind": "control",
+      "screens": [
+        "controls"
+      ],
+      "path": "Set up → Engine",
+      "availability": "Available in Set up and via the top status chip.",
+      "intents": [
+        "start engine",
+        "stop engine",
+        "heartbeat loop",
+        "engine logs",
+        "outreach engine stopped"
+      ],
+      "summary": "Starts and stops the autonomous heartbeat loop and displays recent engine log lines.",
+      "details": "Every 15 minutes by default, the heartbeat checks quiet hours and budgets, handles replies first, sends approved mail, writes campaigns, and prospects.",
+      "controls": [
+        {
+          "label": "Start / Stop",
+          "effect": "Starts or stops the background heartbeat loop."
+        },
+        {
+          "label": "Refresh",
+          "effect": "Reloads the latest engine log entries."
+        }
+      ],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "today",
+        "setup.limits"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/main.py",
+          "sha": "bd73d7b7a32811289f811d006a410dad825e84d3"
+        },
+        {
+          "path": "sellbird/sal_runtime.py",
+          "sha": "e4c9612db7bdc083fb30d0ca8c3f233cb3721484"
+        },
+        {
+          "path": "sellbird/claude_runtime.py",
+          "sha": "9878cf74b9e848ffa6cd71bd9e7b2e019cc6a3da"
+        },
+        {
+          "path": "sellbird/codex.py",
+          "sha": "22d469f0d3f4411a3b0f075a664994e06e902bd2"
+        }
+      ]
+    },
+    {
+      "id": "setup.activity",
+      "title": "Activity",
+      "kind": "surface",
+      "screens": [
+        "activity"
+      ],
+      "path": "Set up → Activity",
+      "availability": "Available in Set up.",
+      "intents": [
+        "agent activity log",
+        "activity feed",
+        "what agents are doing"
+      ],
+      "summary": "Running log of actions performed by prospecting, writing, sending, and reply-handling agents.",
+      "details": "Use Activity to trace recent agent execution steps and diagnose why a cycle paused or skipped a prospect.",
+      "controls": [],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "today.log",
+        "setup.controls"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/web/app.js",
+          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+        }
+      ]
+    },
+    {
+      "id": "setup.events",
+      "title": "Events and Webhooks",
+      "kind": "setting",
+      "screens": [
+        "events"
+      ],
+      "path": "Set up → Events and webhooks",
+      "availability": "Available in Set up.",
+      "intents": [
+        "webhooks",
+        "events",
+        "zapier webhook",
+        "n8n crm sync",
+        "send a test event"
+      ],
+      "summary": "Sends signed webhook events for replies, new leads, bookings, and stage changes to external tools.",
+      "details": "Connect Zapier, n8n, a CRM, or your own endpoint and verify delivery with a test event.",
+      "controls": [
+        {
+          "label": "Send a test event",
+          "effect": "Dispatches a signed sample event payload to verify webhook connectivity."
+        }
+      ],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "setup.agent"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/events.py",
+          "sha": "df2d55dbad2cd3281872f7baf9ee9eb786645d56"
+        },
+        {
+          "path": "sellbird/extensions.py",
+          "sha": "26b61c00d8502b77f21f551ad161cb1ae946dce4"
+        }
+      ]
+    },
+    {
+      "id": "setup.texting",
+      "title": "Texting and Consent",
+      "kind": "setting",
+      "screens": [
+        "texting"
+      ],
+      "path": "Set up → Texting and consent",
+      "availability": "Available in Set up.",
+      "intents": [
+        "texting and consent",
+        "sms consent",
+        "do not contact numbers",
+        "phone blocklist",
+        "twilio setup"
+      ],
+      "summary": "Manages Twilio SMS setup, opt-in consent records, and do-not-contact phone numbers.",
+      "details": "Every outbound call or text is checked in code against recorded consent and blocked numbers before delivery.",
+      "controls": [
+        {
+          "label": "Consent Records",
+          "effect": "Records or verifies explicit opt-in consent for texting and calls."
+        },
+        {
+          "label": "Do-not-contact Numbers",
+          "effect": "Adds or removes phone numbers blocked from SMS/calls."
+        }
+      ],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "inbound.texts"
+      ],
+      "capabilities": [
+        "outreach"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/consent.py",
+          "sha": "17967105e07b7e4d723b220410ca4774cefdccc3"
+        },
+        {
+          "path": "sellbird/integrations/twilio.py",
+          "sha": "1e62377525d5622b6eda4a289546006eabc73041"
+        }
+      ]
+    },
+    {
+      "id": "setup.records",
+      "title": "Email Records",
+      "kind": "indicator",
+      "screens": [
+        "records"
+      ],
+      "path": "Set up → Email records",
+      "availability": "Available in Set up.",
+      "intents": [
+        "email records",
+        "spf dkim dmarc mx",
+        "dns deliverability check",
+        "check domain records"
+      ],
+      "summary": "Checks SPF, DKIM, DMARC, and MX DNS records on each sending domain and explains any changes needed.",
+      "details": "Read-only diagnostic check: Sellbird verifies DNS authentication records for deliverability health and never modifies your DNS.",
+      "controls": [
+        {
+          "label": "Check again",
+          "effect": "Re-queries SPF, DKIM, DMARC, and MX records for all configured sending domains."
+        }
+      ],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "setup.inboxes"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/deliverability.py",
+          "sha": "1463008c72c9353705681f69ed3b6e985404f6f3"
+        }
+      ]
+    },
+    {
+      "id": "setup.neveremail",
+      "title": "Opt-outs and Bounces",
+      "kind": "surface",
+      "screens": [
+        "neveremail"
+      ],
+      "path": "Set up → Opt-outs and bounces",
+      "availability": "Available in Set up.",
+      "intents": [
+        "opt outs",
+        "bounces",
+        "suppression list",
+        "never email",
+        "do not email domain"
+      ],
+      "summary": "Suppression registry of every address and domain Sellbird will never email again, with reason and CSV export.",
+      "details": "Add or remove individual email addresses or domains manually. Opt-outs and hard bounces are logged here automatically for compliance audits.",
+      "controls": [
+        {
+          "label": "Export",
+          "effect": "Downloads the suppression list as CSV."
+        },
+        {
+          "label": "Add / Remove",
+          "effect": "Adds a blocked address/domain or removes an entry."
+        }
+      ],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "people.prospects",
+        "setup.limits"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/state.py",
+          "sha": "f3619fdaaf108048474c127bc7a48f9f6254856d"
+        }
+      ]
+    },
+    {
+      "id": "setup.limits",
+      "title": "Limits and Rules",
+      "kind": "setting",
+      "screens": [
+        "limits"
+      ],
+      "path": "Set up → Limits and rules",
+      "availability": "Available in Set up.",
+      "intents": [
+        "sending limits",
+        "pause all sending",
+        "daily send cap",
+        "bounce rate limit",
+        "quiet hours"
+      ],
+      "summary": "Shows the global pause switch, daily sending caps, quiet hours, bounce guardrails, and any autopilot rules.",
+      "details": "Use Pause all sending to stop outbound delivery immediately while leaving data and drafts intact.",
+      "controls": [
+        {
+          "label": "Pause all sending",
+          "effect": "Immediately halts outbound sending until explicitly resumed."
+        }
+      ],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "setup.settings",
+        "outbound.outbox"
+      ],
+      "capabilities": [
+        "workspace",
+        "outreach"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/sending_mode.py",
+          "sha": "938c3aa46c22dae59fb715df4bf313d250682dee"
+        }
+      ]
+    },
+    {
+      "id": "setup.agent",
+      "title": "Your Agent",
+      "kind": "setting",
+      "screens": [
+        "agent"
+      ],
+      "path": "Set up → Your agent",
+      "availability": "Available in Set up and via the top status chip.",
+      "intents": [
+        "your agent",
+        "agent access",
+        "mcp connection",
+        "agent permissions",
+        "revoke agent"
+      ],
+      "summary": "Shows connected agent permissions, audit report of agent actions, and the switch to revoke agent access.",
+      "details": "External agents connect through scoped tokens and policy rules so final sending approval stays with you.",
+      "controls": [
+        {
+          "label": "Agent Access Toggle",
+          "effect": "Enables or cuts off external agent access immediately."
+        }
+      ],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "setup.events"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/agent_policy.py",
+          "sha": "d03110e40bd57e1f8a735758b810909ee7c714c2"
+        },
+        {
+          "path": "sellbird/connect.py",
+          "sha": "24aa27d728d86214af2680c93cfc8cc0160134e1"
+        },
+        {
+          "path": "sellbird/register.py",
+          "sha": "f07a8a2f94ba5d5b4f4fcdc23901920e43fd94cc"
+        },
+        {
+          "path": "sellbird/mcp_cards.py",
+          "sha": "059db8709638559479542e27ca13ea9a6f1ddd75"
+        },
+        {
+          "path": "sellbird/mcp_install.py",
+          "sha": "2b6e62a9196bad732a2bd7e8a1eaf8148e5de639"
+        },
+        {
+          "path": "sellbird/mcp_server.py",
+          "sha": "bf38777370e691721fdeb2b92a8db448a73ce2d5"
+        },
+        {
+          "path": "sellbird/web/card.html",
+          "sha": "f73f7d091ec5f637ee0130d06b59e7229a21acfb"
+        }
+      ]
+    },
+    {
+      "id": "setup.help",
+      "title": "Help",
+      "kind": "concept",
+      "screens": [
+        "help"
+      ],
+      "path": "Set up → Help",
+      "availability": "Available in Set up.",
+      "intents": [
+        "sellbird help",
+        "getting started",
+        "common issues",
+        "where files live",
+        "troubleshooting"
+      ],
+      "summary": "Built-in overview explaining getting started steps, workspace files, optional API keys, and common troubleshooting items.",
+      "details": "Summarizes how outreach works end to end, lists optional integrations (LinkedIn, Cloudflare Browser Rendering), and provides troubleshooting guidance.",
+      "controls": [],
+      "parent": "setup",
+      "children": [],
+      "related": [
+        "setup",
+        "setup.controls"
+      ],
+      "capabilities": [
+        "workspace"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        }
+      ]
+    }
+  ]
+}

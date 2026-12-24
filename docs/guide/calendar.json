@@ -1,0 +1,47 @@
+{
+  "nodes": [
+    {
+      "id": "calendar",
+      "title": "Calendar",
+      "kind": "surface",
+      "screens": [
+        "calendar"
+      ],
+      "path": "Calendar",
+      "availability": "Available in the bottom navigation dock.",
+      "intents": [
+        "outreach calendar",
+        "scheduled sends",
+        "booked meetings",
+        "when will emails send"
+      ],
+      "summary": "Day-by-day view of scheduled outgoing emails and prospects who agreed to meet.",
+      "details": "Shows upcoming approved sends mapped across dates alongside booked meetings produced from replies and booking links.",
+      "controls": [],
+      "parent": null,
+      "children": [],
+      "related": [
+        "outbound.outbox",
+        "outbound.conversations"
+      ],
+      "capabilities": [
+        "workspace",
+        "people"
+      ],
+      "source_files": [
+        {
+          "path": "sellbird/web/index.html",
+          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+        },
+        {
+          "path": "sellbird/web/app.js",
+          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+        },
+        {
+          "path": "sellbird/integrations/calendar.py",
+          "sha": "fc5a5490f4a6842a4a08975c457055df5dda4a01"
+        }
+      ]
+    }
+  ]
+}

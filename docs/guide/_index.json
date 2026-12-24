@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "watched_roots": [
+    "sellbird"
+  ],
+  "ignored_internal_files": [
+    {
+      "path": "sellbird/__init__.py",
+      "sha": "3220b5ae806eec4c8d83036363ae4fad0498d0d7",
+      "reason": "Package metadata and legacy env alias export."
+    },
+    {
+      "path": "sellbird/__main__.py",
+      "sha": "7265e3c5bc8ba7ea3e4d35e80372c5eb0a9dfec1",
+      "reason": "Module entrypoint wrapper for python -m sellbird."
+    },
+    {
+      "path": "sellbird/agents/__init__.py",
+      "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "reason": "Package init module."
+    },
+    {
+      "path": "sellbird/collectors/__init__.py",
+      "sha": "ebdab12e4931d1251d4c54d5713c83dec9b7aced",
+      "reason": "Package init module."
+    },
+    {
+      "path": "sellbird/integrations/__init__.py",
+      "sha": "d2e3f116dc0d674fc1c3573e8983881cdc9cfba0",
+      "reason": "Package init module."
+    },
+    {
+      "path": "sellbird/models/__init__.py",
+      "sha": "a1794c97a06b7dd01214ad31d510513af5b45e9d",
+      "reason": "Package init module."
+    },
+    {
+      "path": "sellbird/dashboard_instance.py",
+      "sha": "145d23ae06128b4677a0e2c6ee76b1783e39e5a4",
+      "reason": "Loopback instance UUID metadata helper."
+    },
+    {
+      "path": "sellbird/demo_seed.py",
+      "sha": "28a883f590b88f435599617c6d1d2246352101fc",
+      "reason": "Standalone demo SQLite seeding helper."
+    },
+    {
+      "path": "sellbird/desktop/__init__.py",
+      "sha": "0c24475607ebf509bfb7effe1caacee90c696b24",
+      "reason": "Standalone tray/autostart package init."
+    },
+    {
+      "path": "sellbird/desktop/login_item.py",
+      "sha": "502bca6cf8d84cd8dcabbbdd36128fe0b649d84c",
+      "reason": "Standalone OS login-item helper."
+    },
+    {
+      "path": "sellbird/desktop/tray.py",
+      "sha": "bcd9f35438c2d12af4ef520ef2562afce01fdf6e",
+      "reason": "Standalone menu-bar/tray UI."
+    },
+    {
+      "path": "sellbird/desktop_cli.py",
+      "sha": "de9795a57bdc8bfba8bbc5b236ab9091bdb9b631",
+      "reason": "Standalone autostart CLI command."
+    },
+    {
+      "path": "sellbird/home.py",
+      "sha": "9e687d7de533e5cfbf66e60b88d0bc4db0e2792d",
+      "reason": "Workspace home directory seeding helper."
+    },
+    {
+      "path": "sellbird/legacy.py",
+      "sha": "38247369a27b6975cb532541a3f9fdafa803251d",
+      "reason": "Legacy pre-rename file migration helper."
+    },
+    {
+      "path": "sellbird/logsafety.py",
+      "sha": "2c825f670bb078a06fdad20f9185fc5107e44cd6",
+      "reason": "Internal log secret redaction helper."
+    },
+    {
+      "path": "sellbird/paths.py",
+      "sha": "516b42a7d698313599c5def8d9211387ad9bfc64",
+      "reason": "Filesystem path resolution constants."
+    },
+    {
+      "path": "sellbird/pidfile.py",
+      "sha": "30361800c2ad335417bdf964aea86f0c4e519d48",
+      "reason": "Internal PID file liveness check."
+    },
+    {
+      "path": "sellbird/public_http.py",
+      "sha": "c459cb45a16fc71dc8e381921bcf9ec52ec1c0b7",
+      "reason": "SSRF-guarded public HTTP client helper."
+    },
+    {
+      "path": "sellbird/storage.py",
+      "sha": "315a225c7e1b69c188873e67e9aa56bf4d0d6a3c",
+      "reason": "SQLite connection path helper."
+    },
+    {
+      "path": "sellbird/textio.py",
+      "sha": "86a595e59760e468383e4b6be092d6bf38d15ede",
+      "reason": "UTF-8 console and file I/O helper."
+    },
+    {
+      "path": "sellbird/untrusted.py",
+      "sha": "a800543b157d33aeb60ea3e671255cb32944c4e1",
+      "reason": "Prompt-injection fencing helper."
+    },
+    {
+      "path": "sellbird/workspace_home.py",
+      "sha": "13233b00c4c7b65432daecd47e358266a5941f7a",
+      "reason": "Workspace home path mode helper."
+    },
+    {
+      "path": "sellbird/web/auth.js",
+      "sha": "544f7cd650461e1af957d86b012c134109a4ef48",
+      "reason": "Internal dashboard token bootstrap script."
+    }
+  ]
+}

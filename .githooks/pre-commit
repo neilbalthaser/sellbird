@@ -1,0 +1,53 @@
+#!/bin/bash
+# Pre-commit guard: keeps Sellbird's modular feature guides and compiled runtime
+# bundle in sync with source files.
+# Enable locally with: git config core.hooksPath .githooks
+
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+STAGED="$(git diff --cached --name-only)"
+[ -z "$STAGED" ] && exit 0
+
+NEEDS_CHECK="$(python3 - "$STAGED" <<'PY'
+import json, sys
+from pathlib import Path
+
+staged = [line.strip() for line in sys.argv[1].splitlines() if line.strip()]
+index_path = Path("docs/guide/_index.json")
+if not index_path.exists():
+    print("no")
+    sys.exit(0)
+
+data = json.loads(index_path.read_text(encoding="utf-8"))
+watched_roots = data.get("watched_roots", [])
+
+def is_watched(path: str) -> bool:
+    if (
+        path.startswith("docs/guide/")
+        or path == "sellbird/guide/app_guide.json"
+        or path == "scripts/verify_guide.py"
+    ):
+        return True
+    for root in watched_roots:
+        if path == root or path.startswith(root.rstrip("/") + "/"):
+            return True
+    return False
+
+print("yes" if any(is_watched(p) for p in staged) else "no")
+PY
+)"
+
+if [ "$NEEDS_CHECK" = "yes" ]; then
+    PY="$REPO_ROOT/.venv/bin/python"
+    [ -x "$PY" ] || PY="python3"
+    if ! "$PY" "$REPO_ROOT/scripts/verify_guide.py"; then
+        echo "" >&2
+        echo "Commit blocked: feature guides are out of sync with source files." >&2
+        echo "Update docs/guide/<place>.json, run ./scripts/verify_guide.py --build-runtime, and stage the changes." >&2
+        echo "(Bypass only if truly intentional: git commit --no-verify)" >&2
+        exit 1
+    fi
+fi

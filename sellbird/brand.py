@@ -35,6 +35,7 @@ _HTML_TOKEN_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _PROSE_BRAND_RE = re.compile(r"(?<![A-Za-z0-9_./-])Sellbird(?![A-Za-z0-9_-])")
+_GUIDE_BRAND_RE = re.compile(r"(?<![A-Za-z0-9_./-])(Sellbird|sellbird)(?![A-Za-z0-9_.-])")
 _NEWS_SECTION_RE = re.compile(
     r'<div class="help-section">\s*<h2>News and updates</h2>.*?</div>',
     re.DOTALL,
@@ -229,3 +230,51 @@ def render_branded_html(raw_html: str, name: str | None = None) -> str:
         count=1,
     )
     return out
+
+
+def _replace_brand_plain(text: str, active: str) -> str:
+    """Plain-text (non-HTML-escaped), boundary-safe replacement preserving case and dotted filenames."""
+    def _sub(match: re.Match[str]) -> str:
+        word = match.group(1)
+        return active if word[0].isupper() else active.lower()
+    return _GUIDE_BRAND_RE.sub(_sub, text)
+
+
+def brand_guide_document(doc: dict, name: str | None = None) -> dict:
+    """Return a copy of the feature-guide JSON document branded for the active display name.
+
+    Replaces standalone ``Sellbird`` / ``sellbird`` in user-facing fields without HTML escaping
+    and leaves structural identifiers (``id``, ``parent``, ``children``, ``related``,
+    ``capabilities``) untouched.
+    """
+    active = (name if name is not None else app_name()).strip() or DEFAULT_APP_NAME
+    if active == DEFAULT_APP_NAME:
+        return doc
+
+    branded_nodes = []
+    for node in doc.get("nodes", []):
+        copied = dict(node)
+        for key in ("title", "path", "availability", "summary", "details"):
+            val = copied.get(key)
+            if isinstance(val, str):
+                copied[key] = _replace_brand_plain(val, active)
+        if isinstance(copied.get("intents"), list):
+            copied["intents"] = [
+                _replace_brand_plain(item, active) if isinstance(item, str) else item
+                for item in copied["intents"]
+            ]
+        if isinstance(copied.get("controls"), list):
+            copied["controls"] = [
+                {
+                    "label": _replace_brand_plain(c.get("label", ""), active),
+                    "effect": _replace_brand_plain(c.get("effect", ""), active),
+                }
+                if isinstance(c, dict)
+                else c
+                for c in copied["controls"]
+            ]
+        branded_nodes.append(copied)
+    return {
+        "schema_version": doc.get("schema_version", 1),
+        "nodes": branded_nodes,
+    }
