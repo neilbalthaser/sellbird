@@ -2617,7 +2617,7 @@ function askAboutDraft(id) {
     'Rewrite ' + draftKind + ' to ' + who + (c.company ? ' at ' + c.company : '') +
     ' (' + ids.join(', ') + '). ' +
     'Read the full outbox draft for outbox_id "' + id + '", ' +
-    'keep the finding it spotted, make it crisp, and save the revision in place ' +
+    'keep the finding it spotted, rewrite it in plain, direct speech following my email writing rules, and save the revision in place ' +
     'for outbox_id "' + id + '" leaving it awaiting my approval.'
   );
 }
@@ -6650,8 +6650,8 @@ function askSalAboutEmailRules() {
   askSal(
     'Help me write or refine my Email writing rules (skills/email_rules.md). ' +
     'First read my current company profile and rules, ' +
-    'then draft a crisp, paste-ready set of rules covering voice, varied polite CTA phrasing, ' +
-    'Email 1/2/3 sequence continuity, length, and things to avoid so I can save them in Your company.'
+    'then draft a compact, paste-ready set of rules written in affirmative terms covering plain voice, varied polite CTA phrasing, ' +
+    'Email 1/2/3 sequence continuity, and length so I can save them in Your company.'
   );
 }
 
