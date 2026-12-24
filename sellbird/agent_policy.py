@@ -56,6 +56,7 @@ AGENT_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", r"/api/offer/suggest"),       # ideas only, saves nothing you'd send
     ("POST", r"/api/offer/preview"),       # writes a sample, saves and sends nothing
     ("POST", r"/api/offer/propose"),       # you confirm it on Your company
+    ("POST", r"/api/pain-points/propose"), # you confirm them on Your company
     ("POST", r"/api/inboxes/[^/]+/pause"), # one inbox; resuming is yours too
     ("GET", r"/api/calendar"),
     ("GET", r"/api/numbers"),
@@ -127,6 +128,7 @@ ROUTE_WORDS: tuple[tuple[str, str], ...] = (
     (r"/api/offer/suggest", "Suggest offers"),
     (r"/api/offer/preview", "Write a sample email for an offer"),
     (r"/api/offer/propose", "Propose an offer for you to confirm"),
+    (r"/api/pain-points/propose", "Propose buyer pain points for you to confirm"),
     (r"/api/inboxes/[^/]+/pause", "Pause one inbox"),
     (r"/api/calendar", "Read the calendar"),
     (r"/api/numbers", "Read the numbers"),

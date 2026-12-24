@@ -1169,16 +1169,24 @@ _train_status: dict = {
 
 @app.get("/api/company")
 async def get_company():
-    """Your company: everything Sellbird writes from, and any offer your agent proposed."""
+    """Your company: everything Sellbird writes from, and any offer or pain points your agent proposed."""
     from sellbird.config import load_config
-    from sellbird.offer import PROPOSED_KEY, TRAINED_URL_KEY, company_view
+    from sellbird.offer import PAIN_POINTS_PROPOSED_KEY, PROPOSED_KEY, TRAINED_URL_KEY, company_view
     try:
         state = _state()
         await state.init_db()
         raw = await state.get_setting(PROPOSED_KEY)
         proposed = json.loads(raw) if raw else None
+        raw_pp = await state.get_setting(PAIN_POINTS_PROPOSED_KEY)
+        proposed_pp = json.loads(raw_pp) if raw_pp else None
         trained_url = await state.get_setting(TRAINED_URL_KEY) or ""
-        return company_view(load_config(), PROJECT_ROOT, proposed, trained_url=trained_url)
+        return company_view(
+            load_config(),
+            PROJECT_ROOT,
+            proposed,
+            trained_url=trained_url,
+            proposed_pain_points=proposed_pp,
+        )
     except Exception as e:
         return JSONResponse({"error": f"Couldn't read your config: {e}"}, status_code=500)
 
@@ -1187,7 +1195,7 @@ async def get_company():
 async def save_company_route(request: Request):
     """Save one edited section of Your company to the config file or skills/."""
     from sellbird.agents.writer import EMAIL_RULES_PROBLEM_KEY
-    from sellbird.offer import save_company, save_company_skills, save_email_rules
+    from sellbird.offer import PAIN_POINTS_PROPOSED_KEY, save_company, save_company_skills, save_email_rules
     body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
     section = str((body or {}).get("section") or "")
     fields = (body or {}).get("fields")
@@ -1209,6 +1217,10 @@ async def save_company_route(request: Request):
             )
             return {"success": True, "message": msg, "active": bool(saved)}
         save_company(_offer_config_file(), section, fields)
+        if section == "product" and "pain_points" in fields:
+            state = _state()
+            await state.init_db()
+            await state.delete_setting(PAIN_POINTS_PROPOSED_KEY)
     except ValueError as e:
         return JSONResponse({"success": False, "message": f"Not saved: {e}."}, status_code=400)
     except Exception as e:
@@ -1313,6 +1325,46 @@ async def dismiss_proposed_offer():
     state = _state()
     await state.init_db()
     await state.delete_setting(PROPOSED_KEY)
+    return {"success": True}
+
+
+@app.post("/api/pain-points/propose")
+async def propose_pain_points(request: Request):
+    """Your agent's proposed buyer pain points, waiting for you to accept or dismiss
+    on Your company. Proposing changes nothing until you click Use these pain points."""
+    from sellbird.offer import PAIN_POINTS_PROPOSED_KEY, _clean_pain_points, validate_offer_why
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    if not isinstance(body, dict):
+        body = {}
+    try:
+        cleaned = _clean_pain_points(body.get("pain_points"))
+        why = validate_offer_why(body.get("why") or "")
+    except ValueError as e:
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=400)
+    if not cleaned:
+        return JSONResponse({"ok": False, "message": "At least one pain point with a label is required."}, status_code=400)
+    state = _state()
+    await state.init_db()
+    await state.set_setting(
+        PAIN_POINTS_PROPOSED_KEY,
+        json.dumps({"pain_points": cleaned, "why": why, "at": datetime.now(timezone.utc).isoformat()}, ensure_ascii=False),
+    )
+    _notify_agent_change(request, "company")
+    return {
+        "ok": True,
+        "count": len(cleaned),
+        "pain_points": cleaned,
+        "message": "Proposed. The user confirms them on the Your company tab "
+                   "(Set up → Your company → Buyer pain points → Use these pain points).",
+    }
+
+
+@app.delete("/api/pain-points/propose")
+async def dismiss_proposed_pain_points():
+    from sellbird.offer import PAIN_POINTS_PROPOSED_KEY
+    state = _state()
+    await state.init_db()
+    await state.delete_setting(PAIN_POINTS_PROPOSED_KEY)
     return {"success": True}
 
 

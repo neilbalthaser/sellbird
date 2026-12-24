@@ -6573,7 +6573,8 @@ function handleAgentRefresh(target, itemId) {
     } else {
       api('/api/company').then(c => {
         const badge = document.getElementById('nav-company');
-        if (badge && c && !c.error) badge.textContent = (c.offer && c.offer.proposed) ? '1' : '';
+        const n = c && !c.error ? companyProposalCount(c) : 0;
+        if (badge && c && !c.error) badge.textContent = n ? String(n) : '';
       });
     }
   } else if (target === 'signals') {
@@ -6666,6 +6667,35 @@ function renderProposedOfferHtml(proposed) {
     </div>`;
 }
 
+function companyProposalCount(data) {
+  if (!data) return 0;
+  let n = 0;
+  if (data.offer && data.offer.proposed) n += 1;
+  if (data.proposed_pain_points && Array.isArray(data.proposed_pain_points.pain_points) && data.proposed_pain_points.pain_points.length) n += 1;
+  return n;
+}
+
+function renderProposedPainPointsHtml(proposed) {
+  if (!proposed || !Array.isArray(proposed.pain_points) || !proposed.pain_points.length) return '';
+  const items = proposed.pain_points.map(pp => {
+    const bits = [];
+    if (pp.description) bits.push('<div><b>Bottleneck:</b> ' + escHtml(pp.description) + '</div>');
+    if (pp.observable_signals) bits.push('<div><b>Website clues:</b> ' + escHtml(pp.observable_signals) + '</div>');
+    if (pp.question_angle) bits.push('<div><b>How to ask:</b> ' + escHtml(pp.question_angle) + '</div>');
+    if (pp.payoff_angle) bits.push('<div><b>How you resolve it:</b> ' + escHtml(pp.payoff_angle) + '</div>');
+    return '<div class="pp-proposed-item"><div class="pp-proposed-title">' + escHtml(pp.label) + '</div>' +
+      (bits.length ? '<div class="pp-proposed-meta">' + bits.join('') + '</div>' : '') + '</div>';
+  }).join('');
+  return '<div class="offer-proposed">' +
+    '<div><span class="tag accent">Your agent proposed ' + proposed.pain_points.length + ' pain point' + (proposed.pain_points.length === 1 ? '' : 's') + '</span></div>' +
+    (proposed.why ? '<p class="desc" style="margin:0">' + escHtml(proposed.why) + '</p>' : '') +
+    '<div class="pp-proposed-list">' + items + '</div>' +
+    '<div class="offer-actions">' +
+      '<button class="btn btn-primary btn-sm" onclick="useProposedPainPoints()">Use these pain points</button>' +
+      '<button class="btn btn-secondary btn-sm" onclick="dismissProposedPainPoints()">Dismiss</button>' +
+    '</div></div>';
+}
+
 function isCompanyFormDirty() {
   const body = document.getElementById('company-body');
   if (!body) return false;
@@ -6675,12 +6705,18 @@ function isCompanyFormDirty() {
 async function refreshProposedOfferOnly(who) {
   const data = await api('/api/company');
   if (!data || data.error) return;
-  if (_company) _company.offer = data.offer;
+  if (_company) {
+    _company.offer = data.offer;
+    _company.proposed_pain_points = data.proposed_pain_points;
+  }
   const slot = document.getElementById('offer-proposed-slot');
   if (slot) slot.innerHTML = renderProposedOfferHtml(data.offer && data.offer.proposed);
+  const ppSlot = document.getElementById('pain-points-proposed-slot');
+  if (ppSlot) ppSlot.innerHTML = renderProposedPainPointsHtml(data.proposed_pain_points);
   const badge = document.getElementById('nav-company');
-  if (badge) badge.textContent = (data.offer && data.offer.proposed) ? '1' : '';
-  showToast(who + ' proposed an offer — your unsaved edits were kept.', 'success');
+  const n = companyProposalCount(data);
+  if (badge) badge.textContent = n ? String(n) : '';
+  showToast(who + ' sent a proposal — your unsaved edits were kept.', 'success');
 }
 
 async function loadCompany() {
@@ -6746,6 +6782,7 @@ async function loadCompany() {
       <h3 id="co-pains-h">Buyer pain points</h3>
       <span class="hint">Classified per prospect from their website before drafting Steps 1–3</span>
     </div>
+    <div id="pain-points-proposed-slot">${renderProposedPainPointsHtml(data.proposed_pain_points)}</div>
     <p class="desc">Define the distinct operational bottlenecks your product solves. For each prospect, ${appNameHtml()} classifies which pain point fits their observable website signals and anchors every email in their sequence to it.</p>
     <div id="co-pain-points" class="company-pains">
       ${(painPoints.length ? painPoints : [{label: '', description: '', observable_signals: '', question_angle: '', payoff_angle: ''}]).map((pp, i) => painPointRow(pp, i)).join('')}
@@ -6753,6 +6790,7 @@ async function loadCompany() {
     <div class="offer-actions">
       <button class="btn btn-secondary btn-sm" onclick="addPainPoint()">Add a pain point</button>
       <button class="btn btn-primary btn-sm" onclick="saveCompanySection('product', 'pain_points')">Save pain points</button>
+      <button class="btn btn-secondary btn-sm" onclick="askSalAboutPainPoints()">Ask ${escHtml(agentName())} to draft pain points</button>
     </div>
   </section>
 
@@ -6850,7 +6888,8 @@ async function loadCompany() {
   _offerIdeas = (o.entry_ideas || []).map(x => ({offer: x}));
   renderOfferIdeas();
   const badge = document.getElementById('nav-company');
-  if (badge) badge.textContent = o.proposed ? '1' : '';
+  const propCount = companyProposalCount(data);
+  if (badge) badge.textContent = propCount ? String(propCount) : '';
   pollCompanyTrainStatus(true);
 }
 
@@ -6981,6 +7020,36 @@ function askSalAboutEmailRules() {
     'then draft a compact, paste-ready set of rules written in affirmative terms covering plain voice, varied polite CTA phrasing, ' +
     'Email 1/2/3 sequence continuity, and length so I can save them in Your company.'
   );
+}
+
+function askSalAboutPainPoints() {
+  askSal(
+    'Help me define or refine my Buyer pain points for this workspace. ' +
+    'First read my current company profile, ICP, and any existing pain points, ' +
+    'then propose 2 to 4 distinct operational bottlenecks (each with label, description, observable website clues, question angle, and payoff angle) ' +
+    'and submit them as a proposal so I can review and apply them in one click on Your company.'
+  );
+}
+
+async function useProposedPainPoints() {
+  const proposed = _company && _company.proposed_pain_points && _company.proposed_pain_points.pain_points;
+  if (!Array.isArray(proposed) || !proposed.length) return;
+  const r = await api('/api/company', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({section: 'product', fields: {pain_points: proposed}}),
+  });
+  if (r && r.success) {
+    showToast('Saved proposed pain points.', 'success');
+    loadCompany();
+  } else {
+    showToast((r && r.message) || 'Could not save proposed pain points.', 'error');
+  }
+}
+
+async function dismissProposedPainPoints() {
+  await api('/api/pain-points/propose', {method: 'DELETE'});
+  loadCompany();
 }
 
 let _companyTrainTimer = null;

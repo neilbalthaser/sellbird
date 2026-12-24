@@ -485,6 +485,40 @@ async def test_unclear_excluded_from_approve_all_and_operator_switch_redraft(tmp
     assert r_approve_seq.status_code == 200
     assert r_approve_seq.json()["approved"] == 2
 
+    # Agent token CAN propose workspace pain points, CANNOT dismiss or overwrite /api/company.
+    proposed_payload = {
+        "pain_points": [
+            {
+                "label": "Thin inbound demand",
+                "description": "Not enough steady enquiries coming in",
+                "observable_signals": "Solo studio, passive contact form",
+                "question_angle": "Ask whether steady new client flow is the harder constraint",
+                "payoff_angle": "Runs continuous local outbound",
+            }
+        ],
+        "why": "Tailored for solo founders.",
+    }
+    r_prop = client.post("/api/pain-points/propose", headers=agent_hdr, json=proposed_payload)
+    assert r_prop.status_code == 200
+    assert r_prop.json()["ok"] is True
+    assert r_prop.json()["count"] == 1
+
+    r_co = client.get("/api/company", headers=user_hdr)
+    assert r_co.status_code == 200
+    assert r_co.json()["proposed_pain_points"]["pain_points"][0]["id"] == "thin_inbound_demand"
+
+    assert client.delete("/api/pain-points/propose", headers=agent_hdr).status_code == 403
+    assert client.post(
+        "/api/company",
+        headers=agent_hdr,
+        json={"section": "product", "fields": {"pain_points": proposed_payload["pain_points"]}},
+    ).status_code == 403
+
+    # Human dismisses proposal cleanly.
+    r_del = client.delete("/api/pain-points/propose", headers=user_hdr)
+    assert r_del.status_code == 200
+    assert client.get("/api/company", headers=user_hdr).json()["proposed_pain_points"] is None
+
 
 def test_contract_version_bumped_and_no_rainmaker_trademark_in_new_modules():
     assert CONTRACT_VERSION == 2

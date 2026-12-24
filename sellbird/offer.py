@@ -191,6 +191,7 @@ def save_offer(config_file: Path, entry: str, ideas: list[str] | None = None) ->
 # ── Your company: everything Sellbird writes from, in one place ──────────
 
 PROPOSED_KEY = "offer_proposed"
+PAIN_POINTS_PROPOSED_KEY = "pain_points_proposed"
 TRAINED_URL_KEY = "company_trained_url"
 MAX_SKILL_CHARS = 50000
 SKILL_FILES = {
@@ -248,7 +249,13 @@ def _read_email_rules_text(config, root: Path) -> str:
         return ""
 
 
-def company_view(config, root: Path, proposed: dict | None = None, trained_url: str = "") -> dict:
+def company_view(
+    config,
+    root: Path,
+    proposed: dict | None = None,
+    trained_url: str = "",
+    proposed_pain_points: dict | None = None,
+) -> dict:
     """Your company as the tab shows it: what you sell, to whom, the offer,
     the sender, objections, email writing rules, and what training wrote about the product."""
     from sellbird.config import MAX_EMAIL_RULES_CHARS
@@ -259,6 +266,7 @@ def company_view(config, root: Path, proposed: dict | None = None, trained_url: 
                     "key_benefits": list(p.key_benefits or []),
                     "objection_responses": dict(p.objection_responses or {}),
                     "pain_points": [pp.model_dump() for pp in (getattr(p, "pain_points", None) or [])]},
+        "proposed_pain_points": proposed_pain_points or None,
         "persona": {"name": s.name, "role": s.role, "company": s.company, "tone": s.tone,
                     "email": getattr(s, "email", "")},
         "icp": {"industries": list(icp.industries or []), "titles": list(icp.titles or []),

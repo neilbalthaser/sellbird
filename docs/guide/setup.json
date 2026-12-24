@@ -100,7 +100,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "b97705761c3494b941d4fd68e75df3a43097086e"
+          "sha": "a31e15f3634d501dafb9f4c8795c56563cbedfdb"
         }
       ]
     },
@@ -127,8 +127,8 @@
       "details": "Supports training product knowledge and initial buyer pain points from a website URL (with optional Cloudflare Browser Rendering for JavaScript-heavy sites), editing buyer pain points (label, description, observable website clues, question angle, and payoff angle) used to classify prospects before drafting Steps 1-N, editing ICP fields and email writing rules, and proposing or previewing your first-email offer.",
       "controls": [
         {
-          "label": "Buyer pain points",
-          "effect": "Adds, edits, or removes workspace pain points used to classify prospects and keep Steps 1-N consistent."
+          "label": "Buyer pain points (Add / Save / Ask agent to draft / Use these pain points)",
+          "effect": "Adds, edits, removes, or confirms agent-proposed workspace pain points used to classify prospects and keep Steps 1-N consistent."
         },
         {
           "label": "Offer Editor",
@@ -152,7 +152,7 @@
       "source_files": [
         {
           "path": "sellbird/offer.py",
-          "sha": "eff2f74db672cc5063a29337ac9cd8888c45eb12"
+          "sha": "1817e4ba2ea60bdfee454601d02b239168d669eb"
         },
         {
           "path": "sellbird/trainer.py",
@@ -394,7 +394,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "b97705761c3494b941d4fd68e75df3a43097086e"
+          "sha": "a31e15f3634d501dafb9f4c8795c56563cbedfdb"
         }
       ]
     },
@@ -654,7 +654,7 @@
       "source_files": [
         {
           "path": "sellbird/agent_policy.py",
-          "sha": "b513130593642f198e4785a8107916e278a90fa4"
+          "sha": "330afc401ae9303b7e74ff92d14baf8b9bb43144"
         },
         {
           "path": "sellbird/connect.py",
