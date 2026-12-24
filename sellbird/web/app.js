@@ -442,6 +442,7 @@ function actionText(a) {
     case 'social_post_approved': return 'You approved a social post';
     case 'social_post_posted': return 'A social post you approved was marked as posted';
     case 'social_playbook_switched': return 'You turned a social playbook ' + (d.on ? 'on' : 'off');
+    case 'linkedin_prospecting_switched': return 'You turned LinkedIn prospecting ' + (d.enabled ? 'on' : 'off');
     case 'text_sent': return 'Sent a text';
     case 'text_drafted': return (d.by === 'agent' ? 'Your agent drafted' : 'You drafted') + ' a text';
     case 'text_approved': return 'You approved a text';
@@ -1853,6 +1854,51 @@ async function loadSettings() {
       liNote.style.display = 'none';
     }
   }
+  const liEnabled = Boolean(data.linkedin_enabled);
+  const liBrowserOk = data.linkedin_browser_available !== false;
+  const liCredsOk = Boolean((data.linkedin_email || '').trim()) && Boolean(data.linkedin_password_set);
+  const liStatus = document.getElementById('linkedin-status');
+  if (liStatus) {
+    if (liEnabled && liBrowserOk && liCredsOk) {
+      liStatus.className = 'email-tag verified';
+      liStatus.textContent = 'on';
+    } else if (liEnabled) {
+      liStatus.className = 'email-tag risky';
+      liStatus.textContent = 'on · needs setup';
+    } else if (liCredsOk) {
+      liStatus.className = 'email-tag guess';
+      liStatus.textContent = 'off';
+    } else {
+      liStatus.className = 'email-tag guess';
+      liStatus.textContent = 'not set up';
+    }
+  }
+  const liSwitch = document.getElementById('linkedin-enabled-switch');
+  const liHint = document.getElementById('linkedin-toggle-hint');
+  if (liSwitch) {
+    liSwitch.setAttribute('aria-checked', liEnabled ? 'true' : 'false');
+    // Always allow turning off; turning on requires browser runtime + saved credentials.
+    const canEnable = liBrowserOk && liCredsOk;
+    liSwitch.disabled = !liEnabled && !canEnable;
+    liSwitch.title = liEnabled
+      ? 'On — click to turn off'
+      : (canEnable ? 'Off — click to turn on' : 'Save credentials and install the LinkedIn browser runtime first');
+  }
+  if (liHint) {
+    if (liEnabled && liBrowserOk && liCredsOk) {
+      liHint.textContent = 'Active — included in automatic prospecting cycles.';
+    } else if (liEnabled && !liBrowserOk) {
+      liHint.textContent = 'Enabled in config, but paused until the LinkedIn browser runtime is installed.';
+    } else if (liEnabled) {
+      liHint.textContent = 'Enabled in config, but paused until LinkedIn credentials are saved.';
+    } else if (!liBrowserOk) {
+      liHint.textContent = 'Install the LinkedIn browser add-on before enabling.';
+    } else if (!liCredsOk) {
+      liHint.textContent = 'Save your LinkedIn email and password first.';
+    } else {
+      liHint.textContent = 'Off — credentials stay saved without searching LinkedIn.';
+    }
+  }
 
   savedPh('gmail-secret', data.gmail_client_secret_set, 'Enter client secret');
   savedPh('smtp-pass', data.smtp_password_set, 'Enter password / app password');
@@ -1962,7 +2008,28 @@ function saveLinkedIn() {
   const payload = {LINKEDIN_EMAIL: document.getElementById('linkedin-email').value.trim()};
   const pass = document.getElementById('linkedin-password').value;
   if (pass) payload.LINKEDIN_PASSWORD = pass;
-  saveEnv(payload, 'LinkedIn credentials saved.');
+  saveEnv(payload, 'LinkedIn credentials saved.').then(loadSettings);
+}
+
+async function toggleLinkedIn(btn) {
+  if (!btn || btn.disabled) return;
+  const currentlyOn = btn.getAttribute('aria-checked') === 'true';
+  const nextEnabled = !currentlyOn;
+  btn.disabled = true;
+  try {
+    const data = await api('/api/settings/linkedin', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({enabled: nextEnabled})
+    });
+    if (data && data.success) {
+      showToast(nextEnabled ? 'LinkedIn prospecting enabled.' : 'LinkedIn prospecting disabled.', 'success');
+    } else {
+      showToast((data && data.message) || 'Could not update LinkedIn setting.', 'error');
+    }
+  } finally {
+    await loadSettings();
+  }
 }
 
 function saveCloudflare() {

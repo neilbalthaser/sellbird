@@ -599,8 +599,8 @@
   <div class="card">
     <div class="settings-row">
       <div>
-        <h3>LinkedIn</h3>
-        <p class="desc">For automated LinkedIn prospecting. Sellbird logs in and searches like a human.</p>
+        <h3>LinkedIn <span id="linkedin-status" class="email-tag"></span></h3>
+        <p class="desc">For automated LinkedIn prospecting. Sellbird logs in and searches like a human. Automated access may trigger account checks or restrictions under LinkedIn's terms — use at your own discretion.</p>
         <p class="hint" id="linkedin-browser-note" style="display:none;margin-top:8px"></p>
       </div>
       <div class="fields">
@@ -613,6 +613,15 @@
           <input type="password" class="form-input" id="linkedin-password" placeholder="Enter password" autocomplete="new-password">
         </div>
         <button class="btn btn-primary btn-sm" onclick="saveLinkedIn()">Save LinkedIn</button>
+        <div class="switch-line">
+          <div class="switch-copy">
+            <div class="switch-label">Enable LinkedIn prospecting</div>
+            <div class="switch-hint" id="linkedin-toggle-hint">Off — credentials stay saved without searching LinkedIn.</div>
+          </div>
+          <button type="button" role="switch" class="sig-switch" id="linkedin-enabled-switch" aria-checked="false" aria-label="Enable LinkedIn prospecting" onclick="toggleLinkedIn(this)">
+            <span class="sig-switch-thumb" aria-hidden="true"></span>
+          </button>
+        </div>
       </div>
     </div>
     <div class="settings-row">

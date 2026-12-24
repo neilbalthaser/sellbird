@@ -31,11 +31,11 @@
       "source_files": [
         {
           "path": "sellbird/web/index.html",
-          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+          "sha": "0ab7fde305ffbbce6dbd3d15301e8d8527ee5324"
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
+          "sha": "333870160a1ba9bcc94a21a0d8f7811b2c7cc2fa"
         },
         {
           "path": "sellbird/integrations/calendar.py",

@@ -96,11 +96,11 @@
       "source_files": [
         {
           "path": "sellbird/web/index.html",
-          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+          "sha": "0ab7fde305ffbbce6dbd3d15301e8d8527ee5324"
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
+          "sha": "333870160a1ba9bcc94a21a0d8f7811b2c7cc2fa"
         }
       ]
     },
@@ -255,8 +255,8 @@
         "linkedin credentials",
         "cloudflare browser rendering"
       ],
-      "summary": "Configures Approval vs Autopilot sending mode, email provider settings, verifier API keys, LinkedIn credentials, and Cloudflare Browser Rendering.",
-      "details": "Credentials stay local to the workspace. At least one email verifier (Reoon, ZeroBounce, or Hunter) is strongly recommended so discovered addresses do not remain unverified guesses. LinkedIn requires the optional headless Chromium browser add-on.",
+      "summary": "Configures Approval vs Autopilot sending mode, email provider settings, verifier API keys, LinkedIn credentials and prospecting toggle, and Cloudflare Browser Rendering.",
+      "details": "Credentials stay local to the workspace. At least one email verifier (Reoon, ZeroBounce, or Hunter) is strongly recommended so discovered addresses do not remain unverified guesses. LinkedIn prospecting requires the optional headless Chromium browser add-on, saved credentials, and explicitly enabling the LinkedIn prospecting toggle.",
       "controls": [
         {
           "label": "Approval / Autopilot",
@@ -268,7 +268,11 @@
         },
         {
           "label": "Save LinkedIn",
-          "effect": "Stores LinkedIn credentials for automated prospecting."
+          "effect": "Stores LinkedIn credentials locally without automatically turning on LinkedIn prospecting."
+        },
+        {
+          "label": "Enable LinkedIn prospecting",
+          "effect": "Explicit opt-in switch that turns automated LinkedIn prospecting on or off in the workspace config."
         },
         {
           "label": "Save Cloudflare",
@@ -289,7 +293,7 @@
       "source_files": [
         {
           "path": "sellbird/web/index.html",
-          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+          "sha": "0ab7fde305ffbbce6dbd3d15301e8d8527ee5324"
         },
         {
           "path": "sellbird/integrations/linkedin.py",
@@ -386,11 +390,11 @@
       "source_files": [
         {
           "path": "sellbird/web/index.html",
-          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+          "sha": "0ab7fde305ffbbce6dbd3d15301e8d8527ee5324"
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
+          "sha": "333870160a1ba9bcc94a21a0d8f7811b2c7cc2fa"
         }
       ]
     },
@@ -562,7 +566,7 @@
       "source_files": [
         {
           "path": "sellbird/web/index.html",
-          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+          "sha": "0ab7fde305ffbbce6dbd3d15301e8d8527ee5324"
         },
         {
           "path": "sellbird/state.py",
@@ -607,7 +611,7 @@
       "source_files": [
         {
           "path": "sellbird/web/index.html",
-          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+          "sha": "0ab7fde305ffbbce6dbd3d15301e8d8527ee5324"
         },
         {
           "path": "sellbird/sending_mode.py",
@@ -709,7 +713,7 @@
       "source_files": [
         {
           "path": "sellbird/web/index.html",
-          "sha": "be232503fd56a9bdac9ce6175a89ff77b9581e48"
+          "sha": "0ab7fde305ffbbce6dbd3d15301e8d8527ee5324"
         }
       ]
     }

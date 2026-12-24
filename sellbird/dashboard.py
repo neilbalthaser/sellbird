@@ -149,6 +149,45 @@ async def _not_on_hosted(request: Request, exc: NotOnHosted):
 _sellbird_process: subprocess.Popen | None = None
 _sellbird_started_at: datetime | None = None
 _env_lock = asyncio.Lock()
+_config_lock = asyncio.Lock()
+
+
+def _linkedin_enabled_now() -> bool:
+    """Read channels.linkedin.enabled from the active workspace config."""
+    try:
+        from sellbird.config import load_config
+        return bool(load_config(str(_resolve_config_file())).channels.linkedin.enabled)
+    except Exception:
+        return False
+
+
+async def _set_linkedin_enabled(enabled: bool) -> None:
+    """Atomically persist channels.linkedin.enabled in the active workspace config."""
+    import yaml
+    from sellbird.config import SellbirdConfig
+    from sellbird.textio import read_user_text
+
+    async with _config_lock:
+        cfg_path = _offer_config_file()
+        raw = read_user_text(cfg_path)
+        data = yaml.safe_load(raw) or {}
+        if not isinstance(data, dict):
+            raise ValueError(f"{cfg_path.name} is not a YAML mapping.")
+        channels = data.setdefault("channels", {})
+        if not isinstance(channels, dict):
+            raise ValueError(f"{cfg_path.name} channels section is invalid.")
+        li_sec = channels.setdefault("linkedin", {})
+        if not isinstance(li_sec, dict):
+            raise ValueError(f"{cfg_path.name} channels.linkedin section is invalid.")
+        li_sec["enabled"] = bool(enabled)
+        SellbirdConfig(**data)
+        cfg_path.with_name(cfg_path.name + ".bak").write_text(raw, encoding="utf-8")
+        tmp = cfg_path.with_name(cfg_path.name + ".tmp")
+        tmp.write_text(
+            yaml.safe_dump(data, default_flow_style=False, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        os.replace(tmp, cfg_path)
 
 
 # ── Helpers ──
@@ -421,20 +460,31 @@ async def get_setup_status():
         LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE,
         linkedin_browser_available,
     )
-    linkedin_email = env_vars.get("LINKEDIN_EMAIL", "") or os.getenv("LINKEDIN_EMAIL", "")
-    linkedin_pass = env_vars.get("LINKEDIN_PASSWORD", "") or os.getenv("LINKEDIN_PASSWORD", "")
+    linkedin_email = (
+        env_vars["LINKEDIN_EMAIL"] if "LINKEDIN_EMAIL" in env_vars else os.getenv("LINKEDIN_EMAIL", "")
+    ).strip()
+    linkedin_pass = (
+        env_vars["LINKEDIN_PASSWORD"] if "LINKEDIN_PASSWORD" in env_vars else os.getenv("LINKEDIN_PASSWORD", "")
+    ).strip()
     li_browser_ok = linkedin_browser_available()
+    li_enabled = _linkedin_enabled_now()
+    li_creds_ok = bool(linkedin_email) and bool(linkedin_pass)
+    if not li_browser_ok:
+        li_help = LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE
+    elif not li_creds_ok:
+        li_help = "Optional. Enter your LinkedIn credentials in Settings, then turn on LinkedIn prospecting."
+    elif not li_enabled:
+        li_help = "Optional. LinkedIn credentials are saved — turn on LinkedIn prospecting in Settings when ready."
+    else:
+        li_help = "LinkedIn prospecting is enabled."
     checks.append({
         "id": "linkedin", "label": "Connect LinkedIn",
-        "done": bool(linkedin_email) and bool(linkedin_pass) and li_browser_ok,
+        "done": li_creds_ok and li_browser_ok and li_enabled,
         "required": False,
+        "enabled": li_enabled,
         "browser_available": li_browser_ok,
         "error_code": None if li_browser_ok else LINKEDIN_BROWSER_UNAVAILABLE_CODE,
-        "help": (
-            "Optional. Enter your LinkedIn credentials in Settings to enable LinkedIn prospecting."
-            if li_browser_ok
-            else LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE
-        ),
+        "help": li_help,
     })
 
     # 8. Cloudflare (optional)
@@ -770,6 +820,7 @@ async def get_settings():
         linkedin_browser_available,
     )
     li_browser_ok = linkedin_browser_available()
+    li_enabled = _linkedin_enabled_now()
 
     return {
         "provider": provider,
@@ -779,6 +830,7 @@ async def get_settings():
         "instantly_api_key_set": is_set("INSTANTLY_API_KEY"),
         "linkedin_email": env_vars.get("LINKEDIN_EMAIL", ""),
         "linkedin_password_set": is_set("LINKEDIN_PASSWORD"),
+        "linkedin_enabled": li_enabled,
         "linkedin_browser_available": li_browser_ok,
         "linkedin_browser_error_code": None if li_browser_ok else LINKEDIN_BROWSER_UNAVAILABLE_CODE,
         "linkedin_browser_message": "" if li_browser_ok else LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE,
@@ -851,7 +903,89 @@ async def save_env_settings(request: Request):
             # (load_dotenv never overwrites a value already set in os.environ).
             for key, value in updates.items():
                 os.environ[key] = value
+            # Clearing LinkedIn email disables LinkedIn prospecting so config
+            # never stays spuriously enabled without credentials.
+            if "LINKEDIN_EMAIL" in updates and not updates["LINKEDIN_EMAIL"] and _linkedin_enabled_now():
+                try:
+                    await _set_linkedin_enabled(False)
+                    state = _state()
+                    await state.init_db()
+                    await state.log_action(
+                        "linkedin_prospecting_switched",
+                        "user",
+                        {"enabled": False, "reason": "credentials_cleared"},
+                    )
+                except Exception as e:
+                    logger.warning("Could not disable LinkedIn prospecting after clearing email: %s", e)
     return {"success": True}
+
+
+@app.post("/api/settings/linkedin")
+async def set_linkedin_prospecting(request: Request):
+    """Explicitly enable or disable LinkedIn prospecting in workspace config."""
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"success": False, "message": "Invalid request body."}, status_code=400)
+    if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+        return JSONResponse(
+            {"success": False, "message": "'enabled' must be true or false."},
+            status_code=400,
+        )
+    enabled = data["enabled"]
+
+    if enabled:
+        from sellbird.integrations.linkedin import (
+            LINKEDIN_BROWSER_UNAVAILABLE_CODE,
+            LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE,
+            linkedin_browser_available,
+        )
+        if not linkedin_browser_available():
+            return JSONResponse(
+                {
+                    "success": False,
+                    "error_code": LINKEDIN_BROWSER_UNAVAILABLE_CODE,
+                    "message": LINKEDIN_BROWSER_UNAVAILABLE_MESSAGE,
+                },
+                status_code=400,
+            )
+        env_vars = _read_env_file()
+        li_email = (
+            env_vars["LINKEDIN_EMAIL"] if "LINKEDIN_EMAIL" in env_vars else os.getenv("LINKEDIN_EMAIL", "")
+        ).strip()
+        li_pass = (
+            env_vars["LINKEDIN_PASSWORD"] if "LINKEDIN_PASSWORD" in env_vars else os.getenv("LINKEDIN_PASSWORD", "")
+        ).strip()
+        if not li_email or not li_pass:
+            return JSONResponse(
+                {
+                    "success": False,
+                    "message": "Save your LinkedIn email and password before enabling LinkedIn prospecting.",
+                },
+                status_code=400,
+            )
+
+    try:
+        await _set_linkedin_enabled(enabled)
+    except Exception as e:
+        logger.warning("Failed to update LinkedIn prospecting state: %s", e)
+        return JSONResponse(
+            {"success": False, "message": f"Couldn't update config: {e}"},
+            status_code=500,
+        )
+
+    try:
+        state = _state()
+        await state.init_db()
+        await state.log_action(
+            "linkedin_prospecting_switched",
+            "user",
+            {"enabled": enabled},
+        )
+    except Exception as e:
+        logger.debug("Could not log linkedin_prospecting_switched: %s", e)
+
+    return {"success": True, "linkedin_enabled": enabled}
 
 
 @app.post("/api/trulyinbox/connect")

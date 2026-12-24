@@ -789,6 +789,22 @@ details[open] > summary::before { rotate: 45deg; }
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.sig-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.switch-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+.switch-copy { min-width: 0; }
+.switch-label { font-size: var(--fs-ui); font-weight: 500; color: var(--fg); }
+.switch-hint { font-size: var(--fs-caption); color: var(--text-2); margin-top: 2px; }
 
 .cohort-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
 .cohort-pick {
