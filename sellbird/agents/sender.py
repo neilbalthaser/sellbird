@@ -26,7 +26,7 @@ from sellbird import extensions
 from sellbird.gate import autopilot_review, do_not_contact_match, pre_send_check
 from sellbird.send_hooks import NO_HEADERS_HOLD, SendCheck, SendHookError, extra_headers, first_verdict
 from sellbird.send_window import in_window, next_send_time, recipient_country, recipient_zone
-from sellbird.sequence_staging import compute_step_schedule
+from sellbird.sequence_staging import align_outbox_schedule, compute_step_schedule
 from sellbird.integrations.instantly import InstantlyClient
 from sellbird.integrations.mail_provider import NATIVE_PROVIDERS, get_mail_provider
 from sellbird.integrations.precleared import (
@@ -98,6 +98,12 @@ def _local_day_start_utc() -> str:
     """Local midnight today as the naive UTC ISO string sent_at/updated_at use."""
     midnight = _local_now().replace(hour=0, minute=0, second=0, microsecond=0)
     return midnight.astimezone(timezone.utc).replace(tzinfo=None).isoformat()
+
+
+def _next_local_day_start_utc() -> datetime:
+    """Tomorrow's local midnight as a naive UTC datetime."""
+    tomorrow = (_local_now() + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return tomorrow.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 class Sender:
@@ -918,12 +924,14 @@ class Sender:
         max_daily = self.config.channels.email.max_daily_sends
         day_start = _local_day_start_utc()
         sent_today = await self.state.count_outbox_sent_today(since=day_start)
+        due_before = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
         # Each inbox sends up to MAX_SENDS_PER_CYCLE a cycle; max_daily_sends
         # stays the ceiling on everything sent in a day.
         per_cycle = MAX_SENDS_PER_CYCLE * (len(inboxes.sendable()) if inboxes else 1)
         budget = min(per_cycle, max_daily - sent_today)
         if budget <= 0:
             logger.info(f"Sender: daily send cap reached ({sent_today}/{max_daily}).")
+            await self._roll_capped_cold_to_tomorrow(due_before)
             return
         # Cold email has its own cap under the warmup ramp; replies don't.
         # Counted from local midnight, the day the ramp counts in.
@@ -931,7 +939,7 @@ class Sender:
         cold_left = cold_cap - await self.state.count_outbox_sent_today(
             kind="sequence", since=day_start)
 
-        now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        now = due_before
         # In quiet hours only cold email can go, so only cold email is
         # fetched: replies due ahead of it can't fill the page.
         due = await self.state.get_outbox(
@@ -1319,6 +1327,34 @@ class Sender:
         if sent:
             logger.info(f"Sender: {sent} email(s) sent this cycle "
                         f"({sent_today + sent}/{max_daily} today).")
+        if (sent_today + sent >= max_daily) or (inboxes is None and held_cold > 0 and sent_cold >= cold_left):
+            await self._roll_capped_cold_to_tomorrow(
+                datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+            )
+
+    async def _roll_capped_cold_to_tomorrow(self, due_before: str) -> int:
+        """Roll ready, due approved cold emails to tomorrow's opening window once
+        today's daily cap is exhausted so Calendar and Outbox reflect tomorrow."""
+        try:
+            remaining = await self.state.get_outbox(
+                status="approved",
+                due_before=due_before,
+                limit=200,
+                skip_unready_follow_ups=True,
+                kind="sequence",
+            )
+            if not remaining:
+                return 0
+            return await align_outbox_schedule(
+                self.state,
+                self.config,
+                now=_utcnow(),
+                earliest=_next_local_day_start_utc(),
+                items=remaining,
+            )
+        except Exception as e:
+            logger.debug(f"Sender: couldn't roll capped cold emails to tomorrow: {e}")
+            return 0
 
 
 def _names(prospect) -> list[str]:

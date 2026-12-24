@@ -146,7 +146,7 @@
         },
         {
           "path": "sellbird/agents/sender.py",
-          "sha": "36b9a3af0d2a2e66ca9b34497460fa42f53495bf"
+          "sha": "38cf302fd2ad09900489e09c72f23bd0024cd77b"
         },
         {
           "path": "sellbird/agents/writer.py",
@@ -154,7 +154,7 @@
         },
         {
           "path": "sellbird/sequence_staging.py",
-          "sha": "55019ba6021f700d77543513b5b49df8a57d5a97"
+          "sha": "05ab4acd93a6089a4aff77661af391c558088fa5"
         },
         {
           "path": "sellbird/site_facts.py",

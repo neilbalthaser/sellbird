@@ -3245,7 +3245,7 @@ async def save_limits(request: Request):
         if max_email_checks is not None:
             data.setdefault("usage", {})["max_daily_email_checks"] = max_email_checks
         # Validate before writing to disk
-        SellbirdConfig(**data)
+        new_cfg = SellbirdConfig(**data)
         cfg_path.with_name(cfg_path.name + ".bak").write_text(raw, encoding="utf-8")
         tmp = cfg_path.with_name(cfg_path.name + ".tmp")
         tmp.write_text(
@@ -3256,7 +3256,22 @@ async def save_limits(request: Request):
     except Exception as e:
         return _refuse(f"Couldn't save limits: {e}", 400)
 
-    return {"success": True, "message": "Limits saved."}
+    rescheduled = 0
+    if has_send_window and send_window_val is not None:
+        try:
+            from sellbird.sequence_staging import align_outbox_schedule
+            state = _state()
+            await state.init_db()
+            rescheduled = await align_outbox_schedule(
+                state, new_cfg, statuses=("pending_review", "approved")
+            )
+        except Exception as e:
+            logger.warning(f"save_limits: couldn't align outbox send_at to new send_window: {e}")
+
+    msg = "Limits saved."
+    if rescheduled:
+        msg = f"Limits saved. Rescheduled {rescheduled} queued email(s) into sending hours."
+    return {"success": True, "message": msg, "rescheduled": rescheduled}
 
 
 @app.get("/api/prospects/{prospect_id}")
@@ -3861,12 +3876,28 @@ async def outbox_draft(request: Request):
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)
 
 
+async def _align_approved_outbox(state, *, item_ids: list[str] | None = None,
+                                 prospect_id: str | None = None) -> int:
+    """Align newly approved cold drafts to today / the active send window."""
+    try:
+        from sellbird.config import load_config
+        from sellbird.sequence_staging import align_outbox_schedule
+        cfg = load_config(str(_resolve_config_file()))
+        return await align_outbox_schedule(
+            state, cfg, statuses=("approved",), item_ids=item_ids, prospect_id=prospect_id
+        )
+    except Exception:
+        return 0
+
+
 @app.post("/api/outbox/approve-all")
 async def outbox_approve_all():
     try:
         state = _state()
         await state.init_db()
         n = await state.approve_outbox()
+        if n:
+            await _align_approved_outbox(state)
         # Held ones (possible planted link or leak) and unclear pain-point drafts
         # are reviewed and approved individually.
         out = {
@@ -3891,6 +3922,8 @@ async def outbox_approve_prospect(prospect_id: str, request: Request):
         state = _state()
         await state.init_db()
         n = await state.approve_outbox_for_prospect(prospect_id)
+        if n:
+            await _align_approved_outbox(state, prospect_id=prospect_id)
         return {"success": bool(n), "approved": n}
     except Exception as e:
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)
@@ -4006,6 +4039,8 @@ async def outbox_approve(item_id: str):
         state = _state()
         await state.init_db()
         n = await state.approve_outbox(item_id)
+        if n:
+            await _align_approved_outbox(state, item_ids=[item_id])
         return {"success": bool(n)}
     except Exception as e:
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)

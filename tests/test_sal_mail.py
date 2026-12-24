@@ -614,6 +614,89 @@ async def test_save_limits_updates_yaml_and_blocks_agent(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_save_limits_and_approve_align_outbox_to_send_window(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from sellbird import dashboard
+    from sellbird.models.prospect import Prospect
+    from sellbird.state import StateManager
+
+    cfg_path = tmp_path / "sellbird.local.yaml"
+    cfg_path.write_text(
+        "persona:\n"
+        "  name: Alex\n  role: Founder\n  company: Acme\n  email: ''\n  linkedin: ''\n  tone: direct\n"
+        "product:\n"
+        "  name: Acme\n  description: Software\n  pricing: '$10'\n  key_benefits: []\n  objection_responses: {}\n"
+        "icp:\n"
+        "  industries: ['SaaS']\n  company_size: '1-10'\n  titles: ['Founder']\n  geography: ['US']\n"
+        "channels:\n"
+        "  email:\n    provider: sal\n    max_daily_sends: 10\n"
+        "usage:\n"
+        "  quiet_hours:\n    start: '22:00'\n    end: '07:00'\n    timezone: America/Los_Angeles\n",
+        encoding="utf-8",
+    )
+    sm = StateManager(str(tmp_path / "test.db"))
+    await sm.init_db()
+    pid = await sm.add_prospect(Prospect(
+        first_name="Pat", last_name="Example", title="Founder",
+        email="pat@acme.example", email_status="verified", email_verified=True,
+    ))
+    # Saturday 2027-01-02 18:00 PST == 2027-01-03T02:00:00 UTC (outside weekday 08:00-17:00)
+    sat_oid = await sm.add_outbox_item(
+        prospect_id=pid, campaign_id="c1", step=2, kind="sequence",
+        to_email="pat@acme.example", subject="Follow-up", body="Checking back in.",
+        status="approved", send_at="2027-01-03T02:00:00",
+    )
+    # Reply should never be touched by send_window rescheduling
+    reply_oid = await sm.add_outbox_item(
+        prospect_id=pid, campaign_id="c1", step=1, kind="reply",
+        to_email="pat@acme.example", subject="Re: Hi", body="Sure thing.",
+        status="approved", send_at="2027-01-03T02:00:00",
+    )
+    # Overdue pending draft (far in the past)
+    overdue_oid = await sm.add_outbox_item(
+        prospect_id=pid, campaign_id="c1", step=1, kind="sequence",
+        to_email="pat@acme.example", subject="Your site", body="Hi Pat, saw your site.",
+        status="pending_review", send_at="2025-01-01T02:00:00",
+    )
+
+    monkeypatch.setattr(dashboard, "_offer_config_file", lambda: cfg_path)
+    monkeypatch.setattr(dashboard, "_resolve_config_file", lambda: cfg_path)
+    monkeypatch.setattr(dashboard, "_state", lambda: sm)
+
+    async def _mk_req(payload, principal="pane"):
+        async def _json():
+            return payload
+        return SimpleNamespace(
+            headers={"content-type": "application/json"},
+            json=_json,
+            state=SimpleNamespace(principal=principal),
+        )
+
+    res = await dashboard.save_limits(await _mk_req({
+        "send_window": {
+            "start": "08:00", "end": "17:00",
+            "weekdays_only": True, "recipient_timezone": True,
+        }
+    }))
+    assert res["success"] is True
+    assert res["rescheduled"] == 2
+
+    # Sat 2027-01-02 18:00 PST moved to Mon 2027-01-04 08:00-08:30 PST (16:00-16:30 UTC)
+    sat_row = await sm.get_outbox_item(sat_oid)
+    assert "2027-01-04T16:00:00" <= sat_row["send_at"] <= "2027-01-04T16:30:00"
+    # Reply untouched
+    assert (await sm.get_outbox_item(reply_oid))["send_at"] == "2027-01-03T02:00:00"
+
+    # Approving an overdue draft aligns send_at off the stale past timestamp
+    await sm.update_outbox_item(overdue_oid, send_at="2025-01-01T02:00:00")
+    appr = await dashboard.outbox_approve(overdue_oid)
+    assert appr["success"] is True
+    appr_row = await sm.get_outbox_item(overdue_oid)
+    assert appr_row["status"] == "approved"
+    assert appr_row["send_at"] > "2026-01-01T00:00:00"
+
+
+@pytest.mark.asyncio
 async def test_sal_mail_uses_dedicated_mail_config_and_ignores_proxy_env(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from sellbird.integrations.sal_mail import fetch_sal_accounts, load_mail_endpoint

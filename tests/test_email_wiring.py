@@ -298,3 +298,25 @@ async def test_native_daily_cap_counts_late_local_afternoon_after_utc_midnight(s
     assert await sender.cold_due_in_window() is False
     await sender._drain_due()
     assert sender.provider.sent == []
+
+
+@pytest.mark.asyncio
+async def test_daily_cap_rollover_moves_remaining_approved_cold_to_tomorrow_window(state, monkeypatch):
+    # At 14:00 PST on Thu Jan 1, 1 email was already sent today (cap=1).
+    # The remaining due approved cold email must roll forward to Fri Jan 2 08:00–08:30 PST
+    # (16:00–16:30 UTC) so Calendar and Outbox show tomorrow instead of yesterday/today.
+    await _add_outbox_row(state, "sent@acme.example", status="sent", sent_at="2026-01-01T17:00:00")
+    oid = await _add_outbox_row(state, "next@acme.example", status="approved", send_at="2025-12-31T23:00:00")
+
+    local_now = datetime(2026, 1, 1, 14, 0, tzinfo=_UTC_MINUS_8)
+    sender = _native_sender_at(
+        state, monkeypatch, local_now, max_daily=1,
+        send_window={"start": "08:00", "end": "17:00", "weekdays_only": True, "recipient_timezone": True},
+    )
+    await sender._drain_due()
+    assert sender.provider.sent == []
+
+    updated = await state.get_outbox_item(oid)
+    # Fri Jan 2 08:00..08:30 PST == 2026-01-02T16:00..16:30 UTC
+    assert updated["send_at"] >= "2026-01-02T16:00:00"
+    assert updated["send_at"] <= "2026-01-02T16:30:00"
