@@ -2150,21 +2150,27 @@ async function loadLogs() {
 
 // ── Pipeline data ──
 
-// Calls today per subscription — each labelled with the provider it ran on.
+// Calls today per provider — each labelled with the provider it ran on.
 function brainCallChips(data) {
   const chip = (label, n) => '<span class="chip">' + label + ' calls today <b>' + escHtml(String(n || 0)) + '</b></span>';
   const codex = data.codex_calls_today || 0;
+  const sal = data.sal_calls_today || 0;
+  const claude = data.claude_calls_today || 0;
   const st = data.brain_status || {};
+  const pausedLabel = st.provider === 'codex' ? 'Codex' : (st.provider === 'sal' ? 'Sal' : 'Brain');
   // A paused brain must not look healthy: say so, and why.
   const paused = st.status === 'paused'
     ? '<span class="chip" title="' + escHtml(st.reason || '') + '">' +
-      escHtml(st.provider === 'codex' ? 'Codex' : 'Brain') + ' <b>paused</b>: ' +
+      escHtml(pausedLabel) + ' <b>paused</b>: ' +
       escHtml((st.reason || '').slice(0, 120)) + '</span>'
     : '';
-  if (data.brain_provider === 'codex') {
-    return paused + chip('Codex', codex) + (data.claude_calls_today ? chip('Claude', data.claude_calls_today) : '');
+  if (data.brain_provider === 'sal') {
+    return paused + chip('Sal', sal) + (claude ? chip('Claude', claude) : '') + (codex ? chip('Codex', codex) : '');
   }
-  return paused + chip('Claude', data.claude_calls_today) + (codex ? chip('Codex', codex) : '');
+  if (data.brain_provider === 'codex') {
+    return paused + chip('Codex', codex) + (claude ? chip('Claude', claude) : '') + (sal ? chip('Sal', sal) : '');
+  }
+  return paused + chip('Claude', claude) + (codex ? chip('Codex', codex) : '') + (sal ? chip('Sal', sal) : '');
 }
 
 function fmtTokens(n) {
@@ -2192,6 +2198,10 @@ function emailTag(p) {
 function quotaCardHtml(data) {
   const provider = data && data.quota_provider;
   if (!provider) return '';
+  if (provider === 'sal') {
+    return '<h2>Local Model (Sal)</h2>' +
+      '<p class="muted">Running locally on Sal &mdash; no cloud subscription quota or per-token limits.</p>';
+  }
   const title = provider === 'codex' ? 'Codex (ChatGPT plan) Quota' : 'Claude Subscription Quota';
   let html = '<h2>' + escHtml(title) + '</h2>';
   if (!data.quota || !Object.keys(data.quota).length) {

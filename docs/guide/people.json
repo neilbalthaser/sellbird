@@ -38,11 +38,11 @@
       "source_files": [
         {
           "path": "sellbird/web/index.html",
-          "sha": "0ab7fde305ffbbce6dbd3d15301e8d8527ee5324"
+          "sha": "f638e0338b715c7a1b2da9d5e41986336f855012"
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "1db9d0017a3bb9b0bc3a88caa8c9ac4cbac903ac"
+          "sha": "b97705761c3494b941d4fd68e75df3a43097086e"
         }
       ]
     },
@@ -178,11 +178,11 @@
       "source_files": [
         {
           "path": "sellbird/web/index.html",
-          "sha": "0ab7fde305ffbbce6dbd3d15301e8d8527ee5324"
+          "sha": "f638e0338b715c7a1b2da9d5e41986336f855012"
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "1db9d0017a3bb9b0bc3a88caa8c9ac4cbac903ac"
+          "sha": "b97705761c3494b941d4fd68e75df3a43097086e"
         },
         {
           "path": "sellbird/deals.py",

@@ -751,3 +751,31 @@ def test_cli_status_hides_another_providers_pause(monkeypatch, tmp_path, capsys)
                       config=BrainConfig(provider="codex", model="gpt-5.5"),
                       setting=_STALE_CODEX_PAUSE)
     assert "Codex PAUSED" in out
+
+
+def test_sal_usage_quota_and_call_chips(client, monkeypatch):
+    asyncio.run(StateManager(str(client.db_path)).increment_usage(provider="sal"))
+    monkeypatch.setattr(dash, "_active_brain", lambda: BrainConfig(provider="sal"))
+
+    usage = client.get("/api/usage").json()
+    assert usage["quota_provider"] == "sal"
+    assert usage["quota_status"] == "local"
+    assert usage["quota"] is None
+
+    quota_html = _render_quota_card(usage)
+    assert "Local Model (Sal)" in quota_html
+    assert "no cloud subscription quota" in quota_html
+    assert "Claude" not in quota_html
+
+    stats = client.get("/api/stats").json()
+    assert stats["brain_provider"] == "sal"
+    assert stats["sal_calls_today"] == 1
+    chips_html = _render_js("brainCallChips", stats)
+    assert "Sal calls today <b>1</b>" in chips_html
+    assert "Claude calls today" not in chips_html
+
+    paused_html = _render_js("brainCallChips", {
+        **stats,
+        "brain_status": {"provider": "sal", "status": "paused", "reason": "Loading model"},
+    })
+    assert "Sal <b>paused</b>" in paused_html
