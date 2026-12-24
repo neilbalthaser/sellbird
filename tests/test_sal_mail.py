@@ -581,6 +581,12 @@ async def test_save_limits_updates_yaml_and_blocks_agent(tmp_path, monkeypatch):
         "follow_ups": True,
         "sequence_length": 2,
         "send_to_risky": True,
+        "send_window": {
+            "start": "08:30",
+            "end": "16:30",
+            "weekdays_only": True,
+            "recipient_timezone": False,
+        },
     }))
     assert ok_resp["success"] is True
 
@@ -591,6 +597,20 @@ async def test_save_limits_updates_yaml_and_blocks_agent(tmp_path, monkeypatch):
     assert cfg.channels.email.send_to_risky is True
     assert cfg.writer.sequence_length == 2
     assert in_quiet_hours(cfg) is False
+    assert cfg.channels.email.send_window is not None
+    assert cfg.channels.email.send_window.start == "08:30"
+    assert cfg.channels.email.send_window.end == "16:30"
+    assert cfg.channels.email.send_window.weekdays_only is True
+    assert cfg.channels.email.send_window.recipient_timezone is False
+
+    bad_sw = await dashboard.save_limits(await _mk_req({
+        "send_window": {"start": "18:00", "end": "08:00", "weekdays_only": True, "recipient_timezone": True},
+    }))
+    assert bad_sw.status_code == 400
+
+    clear_sw = await dashboard.save_limits(await _mk_req({"send_window": None}))
+    assert clear_sw["success"] is True
+    assert load_config(str(cfg_path)).channels.email.send_window is None
 
 
 @pytest.mark.asyncio

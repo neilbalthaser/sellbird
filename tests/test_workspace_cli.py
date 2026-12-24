@@ -56,6 +56,12 @@ def test_init_workspace_seeds_defaults_and_skips_generated_skills(tmp_path, monk
     cfg = yaml.safe_load((ws_home / "sellbird.local.yaml").read_text(encoding="utf-8"))
     assert cfg["brain"]["provider"] == "sal"
     assert cfg["channels"]["email"]["provider"] == "sal"
+    assert cfg["channels"]["email"]["send_window"] == {
+        "start": "08:00",
+        "end": "17:00",
+        "weekdays_only": True,
+        "recipient_timezone": True,
+    }
     assert cfg["persona"]["company"] == "Acme: Legal *2026 Inc"
     assert cfg["persona"]["name"] == "-Jane Doe"
     assert cfg["usage"]["quiet_hours"]["timezone"] == "America/Los_Angeles"

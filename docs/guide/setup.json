@@ -59,7 +59,7 @@
         },
         {
           "path": "sellbird/workspace_cli.py",
-          "sha": "0eaa14fba78bdc20e1d4d5316e47fcfb6e707ecc"
+          "sha": "ac582be97bda0fe22b69e4124605615325096124"
         },
         {
           "path": "sellbird/cli.py",
@@ -100,7 +100,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "23b612cc649b583ba1f676915e4c0bd3c37146fc"
+          "sha": "f5e2da1328b31839b252edae75640847f8d81e36"
         }
       ]
     },
@@ -394,7 +394,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "23b612cc649b583ba1f676915e4c0bd3c37146fc"
+          "sha": "f5e2da1328b31839b252edae75640847f8d81e36"
         }
       ]
     },
@@ -585,17 +585,29 @@
       "availability": "Available in Set up.",
       "intents": [
         "sending limits",
+        "sending hours",
+        "business hours",
+        "work hours",
+        "send window",
         "pause all sending",
         "daily send cap",
         "bounce rate limit",
         "quiet hours"
       ],
-      "summary": "Shows the global pause switch, daily sending caps, quiet hours, bounce guardrails, and any autopilot rules.",
-      "details": "Use Pause all sending to stop outbound delivery immediately while leaving data and drafts intact.",
+      "summary": "Controls the global pause switch, daily sending caps (counted from local midnight), business-hours sending windows, quiet hours, bounce guardrails, and autopilot rules.",
+      "details": "Configure Sending hours (defaults to 08:00–17:00 weekdays in each recipient's local time zone, or switch to your own work hours or any time; replies are never held), Quiet hours, overnight research, daily caps, bounce threshold, follow-up sequence length, and catch-all policy. Use Pause all sending to stop outbound delivery immediately while leaving data and drafts intact.",
       "controls": [
         {
           "label": "Pause all sending",
           "effect": "Immediately halts outbound sending until explicitly resumed."
+        },
+        {
+          "label": "Sending hours",
+          "effect": "Restricts cold emails to business hours in each recipient's local time zone (or your own work hours), weekdays only or every day."
+        },
+        {
+          "label": "Save limits",
+          "effect": "Saves email limits, sending hours, quiet hours, and follow-up settings to sellbird.local.yaml."
         }
       ],
       "parent": "setup",

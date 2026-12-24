@@ -3117,7 +3117,8 @@ async def get_limits():
         "serper_searches_today": await state.daily_counter_get("serper_searches"),
         "email_checks_today": await state.daily_counter_get("email_checks"),
         "send_window": ({"start": window.start, "end": window.end,
-                         "weekdays_only": bool(window.weekdays_only)} if window else None),
+                         "weekdays_only": bool(window.weekdays_only),
+                         "recipient_timezone": bool(window.recipient_timezone)} if window else None),
         "texting": ({"enabled": bool(texting.enabled), "quiet_start": texting.quiet_hours.start,
                      "quiet_end": texting.quiet_hours.end,
                      "reply_to_inbound": bool(texting.reply_to_inbound)} if texting else None),
@@ -3129,7 +3130,7 @@ async def save_limits(request: Request):
     """Save editable Email limits & quiet hours to sellbird.local.yaml (human-only)."""
     from datetime import time as _time
     import yaml
-    from sellbird.config import SellbirdConfig
+    from sellbird.config import SellbirdConfig, SendWindowConfig
     from sellbird.textio import read_user_text
 
     if getattr(request.state, "principal", "") == "agent":
@@ -3181,6 +3182,29 @@ async def save_limits(request: Request):
         max_email_checks = _int_field("max_daily_email_checks", 0, 5000)
         follow_ups = body.get("follow_ups") if isinstance(body.get("follow_ups"), bool) else None
         send_to_risky = body.get("send_to_risky") if isinstance(body.get("send_to_risky"), bool) else None
+        has_send_window = "send_window" in body
+        send_window_val: dict | None = None
+        if has_send_window:
+            raw_sw = body.get("send_window")
+            if raw_sw is None:
+                send_window_val = None
+            elif isinstance(raw_sw, dict):
+                sw_start_raw = str(raw_sw.get("start") or "08:00").strip()
+                sw_end_raw = str(raw_sw.get("end") or "17:00").strip()
+                try:
+                    sw_start_t = _time.fromisoformat(sw_start_raw)
+                    sw_end_t = _time.fromisoformat(sw_end_raw)
+                except ValueError:
+                    raise ValueError("Sending hours must use valid 24-hour times like 08:00 and 17:00")
+                validated_sw = SendWindowConfig(
+                    start=f"{sw_start_t.hour:02d}:{sw_start_t.minute:02d}",
+                    end=f"{sw_end_t.hour:02d}:{sw_end_t.minute:02d}",
+                    weekdays_only=bool(raw_sw.get("weekdays_only", True)),
+                    recipient_timezone=bool(raw_sw.get("recipient_timezone", True)),
+                )
+                send_window_val = validated_sw.model_dump()
+            else:
+                raise ValueError("send_window must be an object or null")
     except ValueError as e:
         return _refuse(str(e), 400)
 
@@ -3201,6 +3225,11 @@ async def save_limits(request: Request):
             email_sec["follow_ups"] = follow_ups
         if send_to_risky is not None:
             email_sec["send_to_risky"] = send_to_risky
+        if has_send_window:
+            if send_window_val is None:
+                email_sec.pop("send_window", None)
+            else:
+                email_sec["send_window"] = send_window_val
         if seq_len is not None:
             data.setdefault("writer", {})["sequence_length"] = seq_len
         if quiet_start is not None or quiet_end is not None or research_overnight is not None:

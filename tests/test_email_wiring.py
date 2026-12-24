@@ -201,3 +201,100 @@ async def test_a_utc_sender_counts_the_utc_day(state, monkeypatch):
     await _contacted_at(state, "b@acme.example", "2026-01-01T23:50:00")  # before midnight
     sender = _sender_at(state, monkeypatch, datetime(2026, 1, 2, 12, 0, tzinfo=timezone.utc))
     assert await sender._count_sends_today() == 1
+
+
+# ── Native outbox daily cap: "today" is the local day, not UTC ──
+
+
+class _FakeProvider:
+    name = "gmail"
+
+    def __init__(self):
+        self.sent = []
+
+    def is_configured(self):
+        return True
+
+    async def send_email(self, to_email, subject, body, **kwargs):
+        from sellbird.integrations.mail_provider import SendResult
+        self.sent.append((to_email, subject))
+        return SendResult(ok=True, message_id=f"<msg-{len(self.sent)}@acme.example>")
+
+
+def _native_sender_at(state, monkeypatch, local_now, *, max_daily=1, send_window=None):
+    from sellbird.agents import sender as sender_mod
+    from sellbird.config import EnvConfig, SellbirdConfig
+
+    cfg = SellbirdConfig(
+        persona={"name": "Alex", "role": "Founder", "company": "Acme", "email": "alex@acme.example", "linkedin": "", "tone": "direct"},
+        product={"name": "Acme", "description": "Software", "pricing": "$10", "key_benefits": [], "objection_responses": {}},
+        icp={"industries": ["SaaS"], "company_size": "1-10", "titles": ["Founder"], "geography": ["United States"]},
+        channels={"email": {
+            "provider": "gmail",
+            "max_daily_sends": max_daily,
+            "send_window": send_window,
+            "warmup": {"start_date": ""},
+        }},
+        usage={"quiet_hours": {"start": "22:00", "end": "07:00", "timezone": "America/Los_Angeles"}},
+    )
+    monkeypatch.setattr(sender_mod, "_local_now", lambda: local_now)
+    monkeypatch.setattr(
+        sender_mod, "_utcnow",
+        lambda: local_now.astimezone(timezone.utc).replace(tzinfo=None),
+    )
+    sender = sender_mod.Sender(brain=None, state=state, config=cfg, env=EnvConfig())
+    sender.provider = _FakeProvider()
+    sender.send_pacing = False
+    return sender
+
+
+async def _add_outbox_row(state, email, *, status, sent_at=None, send_at="2026-01-01T00:00:00"):
+    pid = await state.add_prospect(Prospect(
+        first_name="Pat", last_name="Example", title="Founder", email=email,
+        email_status="verified", email_verified=True, status="new",
+    ))
+    oid = await state.add_outbox_item(
+        prospect_id=pid, campaign_id="camp-1", step=1, kind="sequence",
+        to_email=email, subject="Your studio site",
+        body="Hi Pat,\n\nSaw your new work on the studio site. How are you handling inbound inquiries right now?\n\nAlex",
+        status=status, send_at=send_at,
+    )
+    if sent_at is not None:
+        async with aiosqlite.connect(state.db_path) as db:
+            await db.execute("UPDATE outbox SET sent_at = ? WHERE id = ?", (sent_at, oid))
+            await db.commit()
+    return oid
+
+
+@pytest.mark.asyncio
+async def test_native_daily_cap_ignores_previous_local_evening_sent_after_utc_midnight(state, monkeypatch):
+    # 18:30 PST on Jan 1 is 02:30 UTC on Jan 2 (same UTC date as Jan 2 09:00 PST,
+    # but before Jan 2 local midnight at 08:00 UTC). Must NOT block Jan 2 sends.
+    await _add_outbox_row(state, "prev@acme.example", status="sent", sent_at="2026-01-02T02:30:00")
+    await _add_outbox_row(state, "due@acme.example", status="approved", send_at="2026-01-02T16:00:00")
+
+    local_morning = datetime(2026, 1, 2, 9, 0, tzinfo=_UTC_MINUS_8)
+    sender = _native_sender_at(
+        state, monkeypatch, local_morning, max_daily=1,
+        send_window={"start": "08:00", "end": "17:00", "weekdays_only": True, "recipient_timezone": True},
+    )
+    assert await sender.cold_due_in_window() is True
+    await sender._drain_due()
+    assert [to for to, _ in sender.provider.sent] == ["due@acme.example"]
+
+
+@pytest.mark.asyncio
+async def test_native_daily_cap_counts_late_local_afternoon_after_utc_midnight(state, monkeypatch):
+    # 16:30 PST on Jan 2 is 00:30 UTC on Jan 3 (next UTC date, same local day Jan 2).
+    # Must still count toward Jan 2's daily cap at 16:45 PST.
+    await _add_outbox_row(state, "earlier@acme.example", status="sent", sent_at="2026-01-03T00:30:00")
+    await _add_outbox_row(state, "due@acme.example", status="approved", send_at="2026-01-02T16:00:00")
+
+    local_afternoon = datetime(2026, 1, 2, 16, 45, tzinfo=_UTC_MINUS_8)
+    sender = _native_sender_at(
+        state, monkeypatch, local_afternoon, max_daily=1,
+        send_window={"start": "08:00", "end": "17:00", "weekdays_only": True, "recipient_timezone": True},
+    )
+    assert await sender.cold_due_in_window() is False
+    await sender._drain_due()
+    assert sender.provider.sent == []

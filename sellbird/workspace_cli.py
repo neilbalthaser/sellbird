@@ -126,6 +126,12 @@ def _default_local_config(
                 "require_approval": True,
                 "send_to_risky": False,
                 "max_bounce_rate": 0.05,
+                "send_window": {
+                    "start": "08:00",
+                    "end": "17:00",
+                    "weekdays_only": True,
+                    "recipient_timezone": True,
+                },
                 "warmup": {
                     "start_date": "",
                     "min_days": 14,

@@ -5658,6 +5658,10 @@ function limitsHtml(d) {
   const file = '<code>' + escHtml(d.file || 'sellbird.yaml') + '</code>';
   const auto = d.mode === 'autopilot', paused = !!d.paused;
   const q = d.quiet_hours || {}, w = d.send_window, t = d.texting;
+  const swMode = !w ? 'off' : (w.recipient_timezone === false ? 'mine' : 'recipient');
+  const swStart = (w && w.start) || '08:00';
+  const swEnd = (w && w.end) || '17:00';
+  const swWeekdays = w ? (w.weekdays_only !== false) : true;
   return '<div class="secs">' +
     '<section class="sec span"><div class="w"><div class="row"><div class="grow"><p class="t">' +
       (paused ? 'All sending is paused' : 'Sending is on') + '</p><p class="s">' +
@@ -5683,9 +5687,23 @@ function limitsHtml(d) {
         '<input class="form-input" id="lim-per-inbox" type="number" min="1" max="200" style="width:82px;text-align:right" value="' + escHtml(String(d.per_inbox_daily_cap)) + '"></div>' +
       '<div class="row"><div class="grow"><p class="t">Bounce limit</p><p class="s">Past this share of bounces, all sending pauses by itself.</p></div>' +
         '<div style="display:flex;align-items:center;gap:4px"><input class="form-input" id="lim-bounce-pct" type="number" min="1" max="25" step="0.5" style="width:72px;text-align:right" value="' + escHtml(String(Math.round(d.max_bounce_rate * 1000) / 10)) + '"><span class="muted">%</span></div></div>' +
-      r('Sending hours', w ? 'Their local time' + (w.weekdays_only ? ', weekdays only' : '') + '.'
-                          : 'No window set.',
-        w ? escHtml(w.start) + ' to ' + escHtml(w.end) : 'Any time') +
+      '<div class="row"><div class="grow"><p class="t">Sending hours</p><p class="s">Cold emails only go out during these hours. Replies are never held.</p></div>' +
+        '<select class="form-input" id="lim-sw-mode" style="width:185px" onchange="toggleSendWindowInputs()">' +
+          '<option value="recipient"' + (swMode === 'recipient' ? ' selected' : '') + '>Recipient\'s work hours</option>' +
+          '<option value="mine"' + (swMode === 'mine' ? ' selected' : '') + '>My work hours</option>' +
+          '<option value="off"' + (swMode === 'off' ? ' selected' : '') + '>Any time</option>' +
+        '</select></div>' +
+      '<div class="row" id="lim-sw-details" style="' + (swMode === 'off' ? 'display:none;' : '') + 'padding-top:4px">' +
+        '<div class="grow"><p class="s">Window (' + escHtml(q.timezone || 'local') + ' fallback when a recipient\'s location is unknown).</p></div>' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end">' +
+          '<input class="form-input" id="lim-sw-start" type="time" style="width:108px" value="' + escHtml(swStart) + '">' +
+          '<span class="muted">to</span>' +
+          '<input class="form-input" id="lim-sw-end" type="time" style="width:108px" value="' + escHtml(swEnd) + '">' +
+          '<select class="form-input" id="lim-sw-days" style="width:136px">' +
+            '<option value="true"' + (swWeekdays ? ' selected' : '') + '>Weekdays only</option>' +
+            '<option value="false"' + (!swWeekdays ? ' selected' : '') + '>Every day</option>' +
+          '</select>' +
+        '</div></div>' +
       '<div class="row"><div class="grow"><p class="t">Quiet hours</p><p class="s">Pause drafts and normal sending during these hours (' + escHtml(q.timezone || 'local') + '). Set equal (e.g. 00:00 to 00:00) to turn off.</p></div>' +
         '<div style="display:flex;align-items:center;gap:6px">' +
           '<input class="form-input" id="lim-quiet-start" type="time" style="width:108px" value="' + escHtml(q.start || '22:00') + '">' +
@@ -5729,13 +5747,29 @@ function limitsHtml(d) {
     '</div>';
 }
 
+function toggleSendWindowInputs() {
+  const mode = document.getElementById('lim-sw-mode');
+  const details = document.getElementById('lim-sw-details');
+  if (mode && details) {
+    details.style.display = mode.value === 'off' ? 'none' : '';
+  }
+}
+
 async function saveEmailLimits() {
   const btn = document.getElementById('lim-save-btn');
   const followVal = Number(document.getElementById('lim-followups').value);
+  const swModeEl = document.getElementById('lim-sw-mode');
+  const swMode = swModeEl ? swModeEl.value : 'off';
   const payload = {
     max_daily_sends: Number(document.getElementById('lim-max-daily').value),
     per_inbox_daily_cap: Number(document.getElementById('lim-per-inbox').value),
     max_bounce_rate: Number(document.getElementById('lim-bounce-pct').value) / 100,
+    send_window: swMode === 'off' ? null : {
+      start: document.getElementById('lim-sw-start').value || '08:00',
+      end: document.getElementById('lim-sw-end').value || '17:00',
+      weekdays_only: document.getElementById('lim-sw-days').value === 'true',
+      recipient_timezone: swMode === 'recipient',
+    },
     quiet_start: document.getElementById('lim-quiet-start').value,
     quiet_end: document.getElementById('lim-quiet-end').value,
     research_overnight: document.getElementById('lim-research-overnight').value === 'true',
