@@ -1753,24 +1753,24 @@ async def _brain_status() -> dict:
     provider = _active_provider()
     # Only the configured provider's health (a stale Codex pause isn't Claude's).
     status = active_brain_status(rows[0]["value"], provider) if rows else {}
-    # If Sal was marked paused during a previous app quit/restart, re-check
-    # live loopback health so a stale alert never outlives recovery.
+    # If Sal was marked paused during a previous app quit/restart or startup
+    # race, re-check live loopback health so a stale alert never outlives recovery.
     if provider == "sal" and status.get("status") == "paused":
+        from sellbird.sal_runtime import SalClient, SalRuntimeError
         try:
-            from sellbird.sal_runtime import SalRuntime
-            await SalRuntime().preflight()
-            state = _state()
-            await state.init_db()
-            ok_payload = {
-                "provider": "sal",
-                "status": "ok",
-                "reason": "",
-                "since": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            }
-            await state.set_setting(BRAIN_STATUS_KEY, json.dumps(ok_payload))
-            return ok_payload
-        except Exception:
-            pass
+            await SalClient().preflight()
+        except SalRuntimeError:
+            return status
+        state = _state()
+        await state.init_db()
+        ok_payload = {
+            "provider": "sal",
+            "status": "ok",
+            "reason": "",
+            "since": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        await state.set_setting(BRAIN_STATUS_KEY, json.dumps(ok_payload))
+        return ok_payload
     return status
 
 

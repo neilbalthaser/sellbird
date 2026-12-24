@@ -5329,7 +5329,7 @@ function renderSocial() {
       '<p class="w-f">Your agent can draft a post. Only you can approve one.</p></div></section>' +
     ((d.approved || []).length ? '<section class="sec"><h2>Approved, not posted yet</h2><div class="w">' +
       d.approved.map(p => socialPost(p, 'approved')).join('') +
-      '<p class="w-f">Copy it and post it yourself, or ask your agent to post it from the account you connected to it. ' + appNameHtml() + ' has no way to post.</p></div></section>' : '') +
+      '<p class="w-f">Copy the post and publish it yourself, then click I posted it. ' + appNameHtml() + ' has no way to post.</p></div></section>' : '') +
     '<section class="sec"><h2>Playbooks</h2><div class="w">' +
       (books || none('No playbooks found', appNameHtml() + ' ships five in its skills folder. Yours has none it can read.')) +
       '<p class="w-f">A playbook is a file your agent reads: <code>skills/social_&lt;name&gt;.md</code>. Add your own beside the ones ' + appNameHtml() + ' ships. Your agent drafts only from the ones that are on.</p></div></section>' +
@@ -5363,7 +5363,7 @@ async function socialAct(id, action) {
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   if (res && res.success) {
     _socialEdit = '';
-    showToast(action === 'approve' ? 'Approved. Copy it and post it, or ask your agent to.' : action === 'posted' ? 'Marked as posted.'
+    showToast(action === 'approve' ? 'Approved. Copy the post and publish it yourself, then click I posted it.' : action === 'posted' ? 'Marked as posted.'
       : action === 'skip' ? 'Skipped.' : 'Saved. It still waits for your approval.', 'success');
   } else showToast(failMsg(res, 'That did not work.'), 'error');
   loadSocial();

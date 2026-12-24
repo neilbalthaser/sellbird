@@ -135,3 +135,136 @@ async def test_sal_client_disables_proxy_env_trust(monkeypatch):
         assert client._trust_env is False
 
 
+def test_sal_runtime_error_uses_active_brand_name(tmp_path, monkeypatch):
+    monkeypatch.setenv("SELLBIRD_APP_NAME", "CustomHost")
+    with pytest.raises(SalRuntimeError, match="power CustomHost locally") as exc_info:
+        load_endpoint(tmp_path / "missing.json")
+    assert "Sellbird" not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_sal_client_auth_error_uses_active_brand_name(tmp_path, monkeypatch):
+    cfg = _write_sal_config(tmp_path)
+    monkeypatch.setenv("SELLBIRD_APP_NAME", "CustomHost")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "Unauthorized"}})
+
+    client = SalClient(endpoint_path=cfg, transport=httpx.MockTransport(handler))
+    with pytest.raises(SalRuntimeError, match="Restart Sal or CustomHost") as exc_info:
+        await client.run("hello")
+    assert "Sellbird" not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_dashboard_brain_status_clears_stale_sal_pause_on_recovery(tmp_path, monkeypatch):
+    import sellbird.dashboard as dash
+    from sellbird.brain import BRAIN_STATUS_KEY, parse_brain_status
+
+    db_path = tmp_path / "data" / "sellbird.db"
+    state = StateManager(db_path=str(db_path))
+    await state.init_db()
+    await state.set_setting(
+        BRAIN_STATUS_KEY,
+        json.dumps({
+            "provider": "sal",
+            "status": "paused",
+            "reason": "Sal local inference is not running (~/.sal/inference.json not found).",
+            "since": "2026-12-24T18:43:49Z",
+            "kind": "unavailable",
+        }),
+    )
+
+    monkeypatch.setattr(dash, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(dash, "DB_PATH", db_path)
+    monkeypatch.setattr(dash, "_active_provider", lambda: "sal")
+
+    # While Sal is still unreachable, _brain_status keeps the paused alert.
+    async def fail_preflight(self):
+        raise SalRuntimeError("still down", kind="unavailable")
+
+    monkeypatch.setattr(SalClient, "preflight", fail_preflight)
+    still_paused = await dash._brain_status()
+    assert still_paused["status"] == "paused"
+
+    # Once Sal /health succeeds, _brain_status clears the stale alert in SQLite.
+    async def ok_preflight(self):
+        return {"ready": True}
+
+    monkeypatch.setattr(SalClient, "preflight", ok_preflight)
+    recovered = await dash._brain_status()
+    assert recovered["status"] == "ok"
+    assert recovered["provider"] == "sal"
+
+    persisted = parse_brain_status(await state.get_setting(BRAIN_STATUS_KEY))
+    assert persisted["status"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_sleep_while_brain_paused_wakes_when_sal_config_appears(tmp_path):
+    import asyncio
+    from sellbird.main import _sleep_while_brain_paused
+
+    cfg_path = tmp_path / "inference.json"
+    state = StateManager(db_path=str(tmp_path / "test.db"))
+    brain = Brain(state, BrainConfig(provider="sal"))
+    brain.sal = SalClient(endpoint_path=cfg_path)
+    stop_event = asyncio.Event()
+
+    async def write_config_soon():
+        await asyncio.sleep(0.04)
+        _write_sal_config(tmp_path)
+
+    writer_task = asyncio.create_task(write_config_soon())
+    try:
+        shutting_down = await asyncio.wait_for(
+            _sleep_while_brain_paused(
+                brain,
+                interval=30.0,
+                stop_event=stop_event,
+                poll_seconds=0.02,
+                reprobe_seconds=0.05,
+            ),
+            timeout=1.5,
+        )
+    finally:
+        await writer_task
+
+    assert shutting_down is False
+
+
+@pytest.mark.asyncio
+async def test_sleep_while_brain_paused_wakes_when_sal_model_finishes_loading(tmp_path):
+    import asyncio
+    from sellbird.main import _sleep_while_brain_paused
+
+    cfg_path = _write_sal_config(tmp_path)
+    attempts = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            attempts["n"] += 1
+            if attempts["n"] < 2:
+                return httpx.Response(200, json={"ready": False})
+            return httpx.Response(200, json={"ready": True})
+        return httpx.Response(404)
+
+    state = StateManager(db_path=str(tmp_path / "test.db"))
+    brain = Brain(state, BrainConfig(provider="sal"))
+    brain.sal = SalClient(endpoint_path=cfg_path, transport=httpx.MockTransport(handler))
+    stop_event = asyncio.Event()
+
+    shutting_down = await asyncio.wait_for(
+        _sleep_while_brain_paused(
+            brain,
+            interval=30.0,
+            stop_event=stop_event,
+            poll_seconds=0.02,
+            reprobe_seconds=0.03,
+        ),
+        timeout=1.5,
+    )
+    assert shutting_down is False
+    assert attempts["n"] >= 2
+
+

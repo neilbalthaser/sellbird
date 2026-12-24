@@ -74,9 +74,10 @@ def load_endpoint(path: Path | None = None) -> SalEndpoint:
     try:
         raw = target.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
+        from sellbird.brand import app_name
         raise SalRuntimeError(
             "Sal local inference is not running (~/.sal/inference.json not found). "
-            "Launch Sal to power Sellbird locally.",
+            f"Launch Sal to power {app_name()} locally.",
             kind="unavailable",
             retryable=False,
         ) from exc
@@ -245,8 +246,9 @@ class SalClient:
         duration_ms = int((time.monotonic() - started) * 1000)
 
         if resp.status_code in (401, 403):
+            from sellbird.brand import app_name
             raise SalRuntimeError(
-                "Sal local inference rejected the session token. Restart Sal or Sellbird.",
+                f"Sal local inference rejected the session token. Restart Sal or {app_name()}.",
                 kind="auth",
                 retryable=False,
             )

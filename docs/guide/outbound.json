@@ -45,7 +45,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "333870160a1ba9bcc94a21a0d8f7811b2c7cc2fa"
+          "sha": "1db9d0017a3bb9b0bc3a88caa8c9ac4cbac903ac"
         }
       ]
     },
@@ -452,7 +452,7 @@
       "source_files": [
         {
           "path": "sellbird/social.py",
-          "sha": "56e4ab02017ecbbf82c4611474f3488fe32bcc8a"
+          "sha": "1dfb814b3b687e2b4b8a78cedb28788f7e4b8359"
         },
         {
           "path": "sellbird/web/index.html",

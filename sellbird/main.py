@@ -4,6 +4,7 @@ import asyncio
 import logging
 import signal
 import sys
+import time as _time
 from datetime import datetime, time, timedelta
 
 import pytz
@@ -62,6 +63,12 @@ CYCLE_TIMEOUT_SECONDS = 600
 # multi-hour asyncio.wait_for left Sellbird silently stalled well past when
 # quiet hours actually ended.
 QUIET_HOURS_POLL_SECONDS = 300
+
+# When paused waiting on Sal's local inference server (e.g., startup race while
+# Sal is still loading its model and writing ~/.sal/inference.json), check for
+# recovery in short chunks rather than waiting a full 15-minute heartbeat.
+SAL_RECOVERY_POLL_SECONDS = 3.0
+SAL_HEALTH_REPROBE_SECONDS = 9.0
 
 # Phase-1 tasks that read replies; sending waits for all of them to succeed.
 REPLY_READERS = ("handle_replies", "read_replies")
@@ -276,6 +283,51 @@ async def _interruptible_sleep(seconds: float, stop_event: asyncio.Event) -> boo
         return False
 
 
+async def _sleep_while_brain_paused(
+    brain,
+    interval: float,
+    stop_event: asyncio.Event,
+    *,
+    poll_seconds: float = SAL_RECOVERY_POLL_SECONDS,
+    reprobe_seconds: float = SAL_HEALTH_REPROBE_SECONDS,
+) -> bool:
+    """Sleep up to ``interval`` while paused on brain preflight, waking early if Sal recovers.
+
+    Returns True if ``stop_event`` triggered shutdown during the wait.
+    """
+    if getattr(brain, "provider", "") != "sal":
+        return await _interruptible_sleep(interval, stop_event)
+
+    from sellbird.sal_runtime import SalRuntimeError
+
+    paused_fp = brain._fingerprint()
+    deadline = _time.monotonic() + interval
+    last_probe = _time.monotonic()
+
+    while True:
+        remaining = deadline - _time.monotonic()
+        if remaining <= 0:
+            return False
+        step = min(poll_seconds, remaining)
+        if await _interruptible_sleep(step, stop_event):
+            return True
+
+        current_fp = brain._fingerprint()
+        if current_fp != paused_fp:
+            # ~/.sal/inference.json appeared, disappeared, or rotated.
+            return False
+
+        # If ~/.sal/inference.json already exists (e.g. Sal was still loading its
+        # model and returned ready=false on /health), probe silently on a short cadence.
+        if current_fp[1] is not None and (_time.monotonic() - last_probe) >= reprobe_seconds:
+            last_probe = _time.monotonic()
+            try:
+                await brain.sal.preflight()
+                return False
+            except SalRuntimeError:
+                pass
+
+
 def send_hold_reason(unread: list, paused: str, read_problem: str) -> str | None:
     """What to record about this cycle's send phase: why sending is held by
     unread replies, "" when it ran (clear the note), or None to leave the
@@ -474,12 +526,17 @@ async def heartbeat(stop_event: asyncio.Event | None = None):
             # and say why, rather than running agents that would each fail.
             problem = await brain.preflight()
             if problem:
+                retry_note = (
+                    "Waiting for Sal to come online (re-checking automatically)."
+                    if brain.provider == "sal"
+                    else f"Re-checking in {config.usage.heartbeat_interval_minutes} minutes."
+                )
                 logger.error(
                     f"Sellbird is paused: {problem} Nothing was sent or changed. "
-                    f"Re-checking in {config.usage.heartbeat_interval_minutes} minutes."
+                    f"{retry_note}"
                 )
                 await _set_engine_phase(state, "sleeping", "Paused", sleep_seconds=interval)
-                if await _interruptible_sleep(interval, stop_event):
+                if await _sleep_while_brain_paused(brain, interval, stop_event):
                     break
                 continue
 

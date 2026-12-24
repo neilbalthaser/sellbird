@@ -192,7 +192,7 @@ async def approve(state, post_id: str, *, body: str | None = None) -> dict:
         return {"success": False, "message": "That post is not waiting for approval."}
     await state.log_action("social_post_approved", "user", {"platform": post["platform"]})
     return {"success": True, "status": "approved",
-            "message": "Approved. Post it yourself, or ask your agent to post it from the account you connected to it."}
+            "message": "Approved. Copy the post and publish it yourself, then mark it as posted."}
 
 
 async def edit(state, post_id: str, body: str) -> dict:
