@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sellbird"
-version = "2026.52.1"
+version = "2026.52.2"
 description = "Sellbird: the open-source outreach platform. Finds companies and the people who decide, writes personal cold email, sends it and handles replies."
 readme = "README.md"
 requires-python = ">=3.11"
