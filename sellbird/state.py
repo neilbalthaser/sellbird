@@ -722,6 +722,21 @@ MIGRATIONS: list[str] = [
     CREATE INDEX IF NOT EXISTS idx_disc_queries_icp
         ON discovery_queries(icp_hash, ran_at);
     """,
+    # ── v26: persistent company research dossier + per-prospect pain-point classification ──
+    """
+    ALTER TABLE companies ADD COLUMN research_json TEXT DEFAULT '';
+    ALTER TABLE companies ADD COLUMN research_updated_at TIMESTAMP;
+
+    ALTER TABLE prospects ADD COLUMN pain_point_id TEXT DEFAULT '';
+    ALTER TABLE prospects ADD COLUMN pain_point_label TEXT DEFAULT '';
+    ALTER TABLE prospects ADD COLUMN pain_point_confidence TEXT DEFAULT '';
+    ALTER TABLE prospects ADD COLUMN pain_point_evidence_json TEXT DEFAULT '[]';
+    ALTER TABLE prospects ADD COLUMN pain_point_reasoning TEXT DEFAULT '';
+    ALTER TABLE prospects ADD COLUMN pain_point_source TEXT DEFAULT '';
+
+    ALTER TABLE outbox ADD COLUMN pain_point_id TEXT DEFAULT '';
+    ALTER TABLE outbox ADD COLUMN fact_check_json TEXT DEFAULT '';
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
@@ -812,6 +827,14 @@ class StateManager:
             except (json.JSONDecodeError, TypeError):
                 parsed = []
             d[field] = parsed if isinstance(parsed, list) else []
+        raw_research = d.pop("research_json", None)
+        try:
+            parsed_research = json.loads(raw_research) if raw_research else {}
+        except (json.JSONDecodeError, TypeError):
+            parsed_research = {}
+        d["research"] = parsed_research if isinstance(parsed_research, dict) else {}
+        if not d.get("research_updated_at"):
+            d["research_updated_at"] = None
         return Company(**d)
 
     async def add_company(self, company: Company) -> str:
@@ -910,6 +933,36 @@ class StateManager:
             )
             await db.commit()
 
+    async def save_company_research(self, company_id: str, research: dict) -> None:
+        """Persist a structured website research dossier on a company."""
+        if not company_id or not isinstance(research, dict):
+            return
+        now = _utcnow().isoformat()
+        async with self._connect() as db:
+            await db.execute(
+                "UPDATE companies SET research_json = ?, research_updated_at = ?, "
+                "updated_at = ? WHERE id = ?",
+                (json.dumps(research, ensure_ascii=False), now, now, company_id),
+            )
+            await db.commit()
+
+    async def get_company_research(self, company_id: str) -> dict:
+        """Return the saved research dossier dict for a company, or {}."""
+        if not company_id:
+            return {}
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT research_json FROM companies WHERE id = ?", (company_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+        if not row or not row[0]:
+            return {}
+        try:
+            parsed = json.loads(row[0])
+            return parsed if isinstance(parsed, dict) else {}
+        except (json.JSONDecodeError, TypeError):
+            return {}
+
     async def get_company(self, company_id: str) -> Company | None:
         async with self._connect() as db:
             db.row_factory = aiosqlite.Row
@@ -970,7 +1023,53 @@ class StateManager:
         d["phone_verified"] = bool(d.get("phone_verified", 0))
         d["email_status"] = d.get("email_status") or ""
         d["timezone"] = d.get("timezone") or ""
+        d["pain_point_id"] = d.get("pain_point_id") or ""
+        d["pain_point_label"] = d.get("pain_point_label") or ""
+        d["pain_point_confidence"] = d.get("pain_point_confidence") or ""
+        d["pain_point_reasoning"] = d.get("pain_point_reasoning") or ""
+        d["pain_point_source"] = d.get("pain_point_source") or ""
+        raw_ev = d.pop("pain_point_evidence_json", None)
+        try:
+            parsed_ev = json.loads(raw_ev) if raw_ev else []
+        except (json.JSONDecodeError, TypeError):
+            parsed_ev = []
+        d["pain_point_evidence"] = [str(x) for x in parsed_ev if str(x).strip()] if isinstance(parsed_ev, list) else []
         return Prospect(**d)
+
+    async def set_prospect_pain_point(
+        self,
+        prospect_id: str,
+        *,
+        pain_point_id: str,
+        label: str = "",
+        confidence: str = "",
+        evidence: list[str] | None = None,
+        reasoning: str = "",
+        source: str = "agent",
+    ) -> None:
+        """Persist a prospect's classified or operator-selected pain point."""
+        if not prospect_id:
+            return
+        ev_list = [str(x).strip()[:400] for x in (evidence or []) if str(x).strip()][:8]
+        async with self._connect() as db:
+            await db.execute(
+                """UPDATE prospects
+                   SET pain_point_id = ?, pain_point_label = ?, pain_point_confidence = ?,
+                       pain_point_evidence_json = ?, pain_point_reasoning = ?,
+                       pain_point_source = ?, updated_at = ?
+                   WHERE id = ?""",
+                (
+                    (pain_point_id or "").strip()[:64],
+                    (label or "").strip()[:120],
+                    (confidence or "").strip()[:24],
+                    json.dumps(ev_list, ensure_ascii=False),
+                    (reasoning or "").strip()[:600],
+                    (source or "agent").strip()[:24],
+                    _utcnow().isoformat(),
+                    prospect_id,
+                ),
+            )
+            await db.commit()
 
     async def add_prospect(self, prospect: Prospect, *, lead_source: str = "") -> str:
         """Insert a prospect. Duplicates (same email or LinkedIn URL) are not
@@ -1729,9 +1828,23 @@ class StateManager:
                 return None
             person = found[0]
             emails = await rows(
-                "SELECT id, campaign_id, step, kind, subject, body, status, send_at, sent_at, created_at"
+                "SELECT id, campaign_id, step, kind, subject, body, status, send_at, sent_at, "
+                "created_at, pain_point_id, fact_check_json"
                 " FROM outbox WHERE prospect_id = ? ORDER BY COALESCE(sent_at, send_at, created_at)",
                 (prospect_id,))
+            company_research = {}
+            if person.get("company_id"):
+                co_rows = await rows(
+                    "SELECT research_json FROM companies WHERE id = ?",
+                    (person["company_id"],),
+                )
+                if co_rows and co_rows[0].get("research_json"):
+                    try:
+                        parsed_co = json.loads(co_rows[0]["research_json"])
+                        if isinstance(parsed_co, dict):
+                            company_research = parsed_co
+                    except ValueError:
+                        company_research = {}
             conversations = await rows(
                 "SELECT id, campaign_id, thread_json, intent, stage, status, updated_at"
                 " FROM conversations WHERE prospect_id = ? ORDER BY created_at", (prospect_id,))
@@ -1755,7 +1868,20 @@ class StateManager:
             except ValueError:
                 thread = []
             c["thread"] = thread if isinstance(thread, list) else []
-        return {"person": person, "emails": emails, "conversations": conversations, "texts": texts,
+        try:
+            pp_ev = json.loads(person.get("pain_point_evidence_json") or "[]")
+        except ValueError:
+            pp_ev = []
+        pain_point = {
+            "id": person.get("pain_point_id") or "",
+            "label": person.get("pain_point_label") or "",
+            "confidence": person.get("pain_point_confidence") or "",
+            "evidence": pp_ev if isinstance(pp_ev, list) else [],
+            "reasoning": person.get("pain_point_reasoning") or "",
+            "source": person.get("pain_point_source") or "",
+        }
+        return {"person": person, "pain_point": pain_point, "research": company_research,
+                "emails": emails, "conversations": conversations, "texts": texts,
                 "consents": consents, "stage_events": stages, "meetings": meetings,
                 "phone_blocked": blocked[0]["reason"] if blocked else "",
                 "suppressed": await self.is_suppressed(person.get("email") or "") or ""}
@@ -2030,6 +2156,9 @@ class StateManager:
         in_reply_to: str = "",
         approved_by: str = "",
         mailbox_id: str = "",
+        pain_point_id: str = "",
+        fact_check_json: str = "",
+        error: str = "",
     ) -> str | None:
         """Queue one outgoing email. Returns its id, or None when the
         (campaign, prospect, step) slot already exists — the double-send guard.
@@ -2041,18 +2170,107 @@ class StateManager:
                 """INSERT OR IGNORE INTO outbox
                    (id, campaign_id, prospect_id, conversation_id, step, kind,
                     to_email, subject, body, status, send_at, provider,
-                    thread_ref, in_reply_to, mailbox_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    thread_ref, in_reply_to, mailbox_id, pain_point_id,
+                    fact_check_json, error)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     item_id, campaign_id, prospect_id, conversation_id,
                     int(step), kind, _norm(to_email), subject, body,
                     status, send_at, provider, thread_ref, in_reply_to, mailbox_id or "",
+                    (pain_point_id or "").strip()[:64],
+                    fact_check_json or "",
+                    error or "",
                 ),
             )
             if cursor.rowcount > 0 and approved_by:
                 await db.execute("UPDATE outbox SET approved_by = ? WHERE id = ?", (approved_by, item_id))
             await db.commit()
             return item_id if cursor.rowcount > 0 else None
+
+    async def replace_pending_sequence_for_prospect(
+        self,
+        prospect_id: str,
+        rows: list[dict],
+        *,
+        campaign_id: str = "",
+    ) -> list[str]:
+        """Atomically replace pending_review sequence steps for ``prospect_id``.
+
+        Never touches approved, sending, sent, or reply rows. Preserves the
+        existing campaign_id and mailbox_id when present so thread routing stays
+        consistent, and skips any step that is already approved/sending/sent.
+        """
+        if not prospect_id:
+            return []
+        now = _utcnow().isoformat()
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT campaign_id, mailbox_id, provider, step, status FROM outbox "
+                "WHERE prospect_id = ? AND kind = 'sequence'",
+                (prospect_id,),
+            ) as cur:
+                existing = [dict(r) for r in await cur.fetchall()]
+
+            locked_steps = {
+                int(r["step"])
+                for r in existing
+                if r.get("status") in ("approved", "sending", "sent")
+            }
+            existing_campaign = campaign_id or next(
+                (r["campaign_id"] for r in existing if r.get("campaign_id")), ""
+            )
+            existing_mailbox = next(
+                (r["mailbox_id"] for r in existing if r.get("mailbox_id")), ""
+            )
+            existing_provider = next(
+                (r["provider"] for r in existing if r.get("provider")), ""
+            )
+
+            await db.execute(
+                "DELETE FROM outbox WHERE prospect_id = ? AND kind = 'sequence' "
+                "AND status = 'pending_review'",
+                (prospect_id,),
+            )
+
+            inserted_ids: list[str] = []
+            for row in rows:
+                step = int(row.get("step", 1))
+                if step in locked_steps:
+                    continue
+                item_id = _new_id()
+                cid = row.get("campaign_id") or existing_campaign
+                provider = row.get("provider") or existing_provider
+                mailbox_id = row.get("mailbox_id") or existing_mailbox
+                cursor = await db.execute(
+                    """INSERT OR IGNORE INTO outbox
+                       (id, campaign_id, prospect_id, conversation_id, step, kind,
+                        to_email, subject, body, status, send_at, provider,
+                        thread_ref, in_reply_to, mailbox_id, pain_point_id,
+                        fact_check_json, error, updated_at)
+                       VALUES (?, ?, ?, '', ?, 'sequence', ?, ?, ?, 'pending_review',
+                               ?, ?, '', '', ?, ?, ?, ?, ?)""",
+                    (
+                        item_id,
+                        cid,
+                        prospect_id,
+                        step,
+                        _norm(row.get("to_email", "")),
+                        row.get("subject", ""),
+                        row.get("body", ""),
+                        row.get("send_at", now),
+                        provider,
+                        mailbox_id,
+                        (row.get("pain_point_id") or "").strip()[:64],
+                        row.get("fact_check_json") or "",
+                        row.get("error") or "",
+                        now,
+                    ),
+                )
+                if cursor.rowcount > 0:
+                    inserted_ids.append(item_id)
+            await db.commit()
+            return inserted_ids
 
     async def get_outbox(
         self,
@@ -2429,7 +2647,9 @@ class StateManager:
 
         A human's approval (dashboard or CLI): marked approved_by 'you', so
         the autopilot review (gate.autopilot_review) doesn't hold it again,
-        and any reason it was held is cleared."""
+        and any reason it was held is cleared. Bulk approve skips items held
+        for safety review or belonging to a prospect with an 'unclear' pain
+        point classification."""
         async with self._connect() as db:
             if item_id:
                 cursor = await db.execute(
@@ -2439,15 +2659,45 @@ class StateManager:
                 )
             else:
                 # Not the ones autopilot held for a look (possible planted
-                # links or a leak): those are approved one at a time.
+                # links or a leak) or sequence drafts with an unclear pain point:
+                # those are reviewed and approved individually.
                 cursor = await db.execute(
                     "UPDATE outbox SET status = 'approved', approved_by = 'you', error = '', "
                     "updated_at = ? WHERE status = 'pending_review' "
-                    "AND COALESCE(error, '') NOT LIKE ?",
+                    "AND COALESCE(error, '') NOT LIKE ? "
+                    "AND NOT (kind = 'sequence' AND COALESCE(pain_point_id, '') = 'unclear') "
+                    "AND NOT (kind = 'sequence' AND prospect_id IN ("
+                    "SELECT id FROM prospects WHERE pain_point_confidence = 'unclear'"
+                    "))",
                     (_utcnow().isoformat(), HELD_FOR_REVIEW + "%"),
                 )
             await db.commit()
             return cursor.rowcount
+
+    async def approve_outbox_for_prospect(self, prospect_id: str) -> int:
+        """Approve all pending_review sequence items for one prospect (human click)."""
+        if not prospect_id:
+            return 0
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "UPDATE outbox SET status = 'approved', approved_by = 'you', error = '', "
+                "updated_at = ? WHERE prospect_id = ? AND kind = 'sequence' "
+                "AND status = 'pending_review'",
+                (_utcnow().isoformat(), prospect_id),
+            )
+            await db.commit()
+            return cursor.rowcount
+
+    async def count_unclear_pending(self) -> int:
+        """Pending sequence drafts whose pain point is flagged 'unclear'."""
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT COUNT(*) FROM outbox WHERE status = 'pending_review' "
+                "AND kind = 'sequence' AND ("
+                "COALESCE(pain_point_id, '') = 'unclear' OR prospect_id IN ("
+                "SELECT id FROM prospects WHERE pain_point_confidence = 'unclear'))"
+            ) as cursor:
+                return (await cursor.fetchone())[0]
 
     async def note_sends_held(self, reason: str):
         """The heartbeat held sending this cycle. Keeps when it started."""

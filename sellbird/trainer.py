@@ -390,6 +390,12 @@ def merge_trained_config(learned: dict, existing: dict | None) -> dict:
         offer = merged["product"].setdefault("offer", {})
         if isinstance(offer, dict):
             offer["entry_ideas"] = list(learned_offer["entry_ideas"])
+    # Pain points belong to the operator once configured: seed them on re-train only when empty.
+    learned_pains = (learned.get("product") or {}).get("pain_points") or []
+    if learned_pains and isinstance(merged.get("product"), dict):
+        existing_pains = merged["product"].get("pain_points")
+        if not existing_pains:
+            merged["product"]["pain_points"] = copy.deepcopy(learned_pains)
     if "brain" in learned:
         merged["brain"] = copy.deepcopy(learned["brain"])
     # The trained site joins your own domains (autopilot may link to it);
@@ -401,6 +407,31 @@ def merge_trained_config(learned: dict, existing: dict | None) -> dict:
             have = list(email.get("link_domains") or [])
             email["link_domains"] = have + [d for d in trained if d not in have]
     return merged
+
+
+def _pain_points_from(product_info: dict) -> list[dict]:
+    """Validate and normalize pain points extracted during website training."""
+    from sellbird.config import PainPointConfig
+    raw_list = product_info.get("pain_points")
+    if not isinstance(raw_list, list):
+        return []
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in raw_list[:6]:
+        if not isinstance(item, dict):
+            continue
+        label = " ".join(str(item.get("label") or "").split()).strip()
+        if not label:
+            continue
+        try:
+            pp = PainPointConfig(**item)
+        except Exception:
+            continue
+        if pp.id in seen:
+            continue
+        seen.add(pp.id)
+        out.append(pp.model_dump())
+    return out
 
 
 def _offer_from(product_info: dict) -> dict:
@@ -684,9 +715,20 @@ Extract the following and return as JSON:
   "integrations": ["tools and platforms this integrates with"],
   "use_cases": ["specific use case 1", "use case 2", "use case 3"],
   "tone": "describe the brand's communication tone in 3-4 words",
-  "entry_offer_ideas": ["3 or 4 things this business could offer a prospect for free in a first cold email: specific, useful on their own, quick for this business to deliver, and tied to what it sells. E.g. for a web designer 'a mockup of your homepage with online booking', for an SEO agency 'a one-page report on where you rank and why', for inventory software 'a reorder forecast for your top 20 SKUs'. Never a discount or a generic call."]
+  "entry_offer_ideas": ["3 or 4 things this business could offer a prospect for free in a first cold email: specific, useful on their own, quick for this business to deliver, and tied to what it sells. E.g. for a web designer 'a mockup of your homepage with online booking', for an SEO agency 'a one-page report on where you rank and why', for inventory software 'a reorder forecast for your top 20 SKUs'. Never a discount or a generic call."],
+  "pain_points": [
+    {{
+      "id": "short_snake_case_slug",
+      "label": "Short name of a distinct buyer bottleneck this product solves (2-5 words)",
+      "description": "1 plain sentence describing the operational problem",
+      "observable_signals": "Website or business clues that suggest this bottleneck applies",
+      "question_angle": "How to ask the prospect about this bottleneck as an open question",
+      "payoff_angle": "How this product resolves this specific bottleneck"
+    }}
+  ]
 }}
 
+Include 2 to 4 distinct pain_points covering the main buyer bottlenecks this product addresses.
 Be thorough — you have access to the full website. Extract everything relevant."""
 
         result = await self.brain.think_json(prompt, session_id="sellbird-trainer")
@@ -1031,6 +1073,7 @@ What prospects do instead of buying a solution like ours:
                 "pricing": product_info.get("pricing", "Contact for pricing"),
                 "key_benefits": product_info.get("key_benefits", []),
                 "objection_responses": objections,
+                "pain_points": _pain_points_from(product_info),
                 "offer": _offer_from(product_info),
             },
             "icp": {

@@ -72,6 +72,7 @@ AGENT_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", r"/api/prospects/[^/]+/meeting"),  # a booking only ever stops follow-ups
     ("GET", r"/api/prospects/[^/]+"),            # one person's record
     ("POST", r"/api/prospects/[^/]+/deal"),      # value, next step, notes; sends nothing
+    ("POST", r"/api/prospects/[^/]+/pain-point"),  # lock pain point & redraft pending_review sequence; never approves
     ("GET", r"/api/email-records"),
     ("GET", r"/api/suppressions"),
     ("GET", r"/api/limits"),
@@ -140,6 +141,7 @@ ROUTE_WORDS: tuple[tuple[str, str], ...] = (
     (r"/api/prospects/[^/]+/stage", "Move a person's stage"),
     (r"/api/prospects/[^/]+/meeting", "Record a booked meeting"),
     (r"/api/prospects/[^/]+/deal", "Change a deal's value, next step or notes"),
+    (r"/api/prospects/[^/]+/pain-point", "Set a prospect's pain point and redraft pending emails"),
     (r"/api/email-records", "Read the email records check"),
     (r"/api/suppressions", "Read who is never emailed"),
     (r"/api/limits", "Read limits and rules"),

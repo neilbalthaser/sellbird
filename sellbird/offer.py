@@ -201,7 +201,7 @@ SKILL_FILES = {
 # What the Your company tab may change, per config section, and each field's type.
 EDITABLE = {
     "product": {"name": str, "description": str, "pricing": str, "key_benefits": list,
-                "objection_responses": dict},
+                "objection_responses": dict, "pain_points": "pain_points"},
     "persona": {"name": str, "role": str, "company": str, "tone": str},
     "icp": {"industries": list, "titles": list, "company_size": str, "geography": list,
             "criteria": list, "exclusions": list},
@@ -257,7 +257,8 @@ def company_view(config, root: Path, proposed: dict | None = None, trained_url: 
     return {
         "product": {"name": p.name, "description": p.description, "pricing": p.pricing,
                     "key_benefits": list(p.key_benefits or []),
-                    "objection_responses": dict(p.objection_responses or {})},
+                    "objection_responses": dict(p.objection_responses or {}),
+                    "pain_points": [pp.model_dump() for pp in (getattr(p, "pain_points", None) or [])]},
         "persona": {"name": s.name, "role": s.role, "company": s.company, "tone": s.tone,
                     "email": getattr(s, "email", "")},
         "icp": {"industries": list(icp.industries or []), "titles": list(icp.titles or []),
@@ -358,7 +359,31 @@ def _compliance(config):
     return compliance_of(config)
 
 
+def _clean_pain_points(value) -> list[dict]:
+    from sellbird.config import PainPointConfig
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("expected a list of pain points")
+    out: list[dict] = []
+    seen: set[str] = set()
+    for raw in value[:MAX_ITEMS]:
+        if not isinstance(raw, dict):
+            continue
+        label = " ".join(str(raw.get("label") or "").split()).strip()
+        if not label:
+            continue
+        pp = PainPointConfig(**raw)
+        if pp.id in seen:
+            raise ValueError(f"duplicate pain point '{pp.label}'")
+        seen.add(pp.id)
+        out.append(pp.model_dump())
+    return out
+
+
 def _clean(kind, value):
+    if kind == "pain_points":
+        return _clean_pain_points(value)
     if kind is str:
         return str(value or "").strip()[:MAX_TEXT]
     if kind is list:

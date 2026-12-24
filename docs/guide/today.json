@@ -56,11 +56,11 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
         },
         {
           "path": "sellbird/dashboard.py",
-          "sha": "e4d11e753d6d5137ff2c0652df92bd8ec148add8"
+          "sha": "615dd7f312b775896b7820d3d0ac261edf7b7405"
         }
       ]
     },
@@ -102,11 +102,11 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
         },
         {
           "path": "sellbird/state.py",
-          "sha": "f3619fdaaf108048474c127bc7a48f9f6254856d"
+          "sha": "f26d38e2ee9b4db053f6d40db5c1f40c0856f3c6"
         }
       ]
     },
@@ -143,11 +143,11 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
         },
         {
           "path": "sellbird/state.py",
-          "sha": "f3619fdaaf108048474c127bc7a48f9f6254856d"
+          "sha": "f26d38e2ee9b4db053f6d40db5c1f40c0856f3c6"
         }
       ]
     }

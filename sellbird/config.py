@@ -56,6 +56,48 @@ class OfferConfig(BaseModel):
     meeting_owner: str = ""
 
 
+_PAIN_ID_CLEAN_RE = re.compile(r"[^a-z0-9]+")
+
+
+def slugify_pain_point_id(raw: str) -> str:
+    """Turn a label or raw id into a stable lowercase slug (e.g. 'thin_inbound_demand')."""
+    slug = _PAIN_ID_CLEAN_RE.sub("_", str(raw or "").strip().lower()).strip("_")
+    return slug[:64]
+
+
+class PainPointConfig(BaseModel):
+    """One configurable buyer bottleneck this product solves."""
+
+    id: str = ""
+    label: str
+    description: str = ""
+    observable_signals: str = ""
+    question_angle: str = ""
+    payoff_angle: str = ""
+
+    @field_validator("id", "label", "description", "observable_signals", "question_angle", "payoff_angle", mode="before")
+    @classmethod
+    def _clean_text(cls, v):
+        if v is None:
+            return ""
+        return " ".join(str(v).split()).strip()
+
+    @model_validator(mode="after")
+    def _ensure_valid_id(self):
+        if not self.label:
+            raise ValueError("pain point label cannot be empty")
+        slug = slugify_pain_point_id(self.id or self.label)
+        if not slug or slug == "unclear":
+            raise ValueError("pain point id cannot be empty or reserved ('unclear')")
+        self.id = slug
+        self.label = self.label[:120]
+        self.description = self.description[:600]
+        self.observable_signals = self.observable_signals[:600]
+        self.question_angle = self.question_angle[:600]
+        self.payoff_angle = self.payoff_angle[:600]
+        return self
+
+
 class ProductConfig(BaseModel):
     name: str
     description: str
@@ -63,6 +105,21 @@ class ProductConfig(BaseModel):
     key_benefits: list[str]
     objection_responses: dict[str, str]
     offer: OfferConfig = OfferConfig()
+    pain_points: list[PainPointConfig] = Field(default_factory=list)
+
+    @field_validator("pain_points", mode="before")
+    @classmethod
+    def _default_pain_points(cls, v):
+        return [] if v is None else v
+
+    @model_validator(mode="after")
+    def _unique_pain_point_ids(self):
+        seen: set[str] = set()
+        for pp in self.pain_points:
+            if pp.id in seen:
+                raise ValueError(f"duplicate pain_point id '{pp.id}'")
+            seen.add(pp.id)
+        return self
 
 
 class ICPConfig(BaseModel):

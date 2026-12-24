@@ -11,24 +11,24 @@ first email. When you're done, delete each sentence the email still works
 without, then each word.
 
 GIVE BEFORE YOU ASK. A bare question gives the reader nothing. A good first email
-shows you looked, says plainly what that's costing them, and offers the next step
-to fix it, for free. Write like an expert who has already looked into their
-business: state what you found as fact, not "it seems" or "likely".
+shows you actually looked at their business, states the observable finding plainly,
+surfaces the likely bottleneck as an open question the reader can confirm or correct,
+and offers a clear, useful next step. State verifiable facts from the website plainly;
+frame any inferred operational bottleneck as a question rather than asserting their
+internal strain as fact.
 
 HOW A FIRST EMAIL WORKS. Each line leads to the next, so the ask feels obvious:
 1. Greeting: their first name ("Sam," or "Hi Sam,"), or "Hi there," for a company inbox.
-2. The finding: one specific thing from the FACTS that points to a problem you
-   solve (where they rank, what their site lacks, a role they're hiring for).
-   Use their words and numbers. This is the personalization.
-3. What it costs them, in one plain sentence (missed calls, patients choosing
-   someone on page one, hours of manual work). Confident, never exaggerated.
+2. The finding: one specific observable detail from the FACTS (what they sell, how they
+   book or take enquiries, a role they're hiring for, where they rank). Use their exact
+   words and numbers. This is the personalization.
+3. The bottleneck check: connect that observation to the likely constraint as a plain
+   question or check-in they can confirm, keeping your tone peer-to-peer and grounded.
 4. Who you are, only when the offer needs it: if the offer is your service (a
    trial, doing work for them), say what you do in a few words first ("We answer
    after-hours calls for plumbing companies."), or the ask makes no sense.
-5. The ask: YOUR OFFER (below) as the fix for that finding, in one yes or no
-   question ("Want me to send it over?"). The offer must answer the problem in
-   lines 2 and 3, using the same words. If no offer is set, one easy question
-   about the problem instead.
+5. The ask: YOUR OFFER (below) as the fix for that bottleneck, using the same words.
+   If no offer is set, let the bottleneck question carry the reply.
 No product name, no feature list, no links in email 1.
 
 STRICT EMAIL RULES. Sellbird checks every draft in code and rewrites or drops one

@@ -26,6 +26,7 @@ from sellbird import extensions
 from sellbird.gate import autopilot_review, do_not_contact_match, pre_send_check
 from sellbird.send_hooks import NO_HEADERS_HOLD, SendCheck, SendHookError, extra_headers, first_verdict
 from sellbird.send_window import in_window, next_send_time, recipient_country, recipient_zone
+from sellbird.sequence_staging import compute_step_schedule
 from sellbird.integrations.instantly import InstantlyClient
 from sellbird.integrations.mail_provider import NATIVE_PROVIDERS, get_mail_provider
 from sellbird.integrations.precleared import (
@@ -688,15 +689,15 @@ class Sender:
             # With a send window, each email is planned for the recipient's
             # office hours; follow-ups keep their delay, then move into it.
             zone = await self._zone_or_default(prospect) if window is not None else ""
-            cumulative_days = 0
+            scheduled = compute_step_schedule(
+                campaign.sequence,
+                now=now,
+                window=window,
+                zone=zone,
+                follow_ups=bool(getattr(self.config.channels.email, "follow_ups", True)),
+            )
             new_rows = 0
-            for step in campaign.sequence:
-                if step.step > 1 and not getattr(self.config.channels.email, "follow_ups", True):
-                    continue    # first email only; a reply is still answered
-                cumulative_days += max(0, step.delay_days)
-                send_at = now + timedelta(days=cumulative_days)
-                if window is not None:
-                    send_at = next_send_time(send_at, zone, window)
+            for step, send_at in scheduled:
                 item_id = await self.state.add_outbox_item(
                     prospect_id=prospect.id,
                     campaign_id=campaign.id,
@@ -712,9 +713,9 @@ class Sender:
                 if item_id:
                     staged += 1
                     new_rows += 1
-            if new_rows and self.inboxes is not None and self.inboxes.several:
+            if self.inboxes is not None and self.inboxes.several and (new_rows or scheduled):
                 # The thread's inbox: every one of its emails leaves from it.
-                await self.inboxes.assign(campaign.id, prospect.id, staged_now=True)
+                await self.inboxes.assign(campaign.id, prospect.id, staged_now=bool(new_rows))
             # Conditional: never overwrite a status set while staging
             # (marked sent by hand, a reply).
             await self.state.queue_prospect_if_unsent(prospect.id)

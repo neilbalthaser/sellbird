@@ -35,7 +35,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
         },
         {
           "path": "sellbird/integrations/calendar.py",

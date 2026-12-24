@@ -1132,6 +1132,11 @@ class Scout:
                     source_url=url,
                     notes=company_notes[:1000],
                 )
+                if qual.research:
+                    try:
+                        await self.state.save_company_research(company_id, qual.research)
+                    except Exception as e:
+                        logger.debug(f"Scout: saving research dossier failed for {domain}: {e}")
 
                 signal_note = ""
                 try:

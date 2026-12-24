@@ -136,7 +136,8 @@ def _first_line(body: str) -> str:
 
 
 def style_problems(subject: str, body: str, *, kind: str = "cold", step: int = 1,
-                   names=(), shape: bool = True, last: bool | None = None) -> list[str]:
+                   names=(), shape: bool = True, last: bool | None = None,
+                   max_questions: int = 1) -> list[str]:
     """Why this email breaks Sellbird's writing rules, or [] when it doesn't.
 
     kind: "cold" for a sequence email, "reply" for an answer to someone.
@@ -146,6 +147,8 @@ def style_problems(subject: str, body: str, *, kind: str = "cold", step: int = 1
         it is never read as a tell.
     shape: False when the operator's own email rules set length and
         structure; the always-rules still apply.
+    max_questions: maximum question marks allowed in the built-in cold shape
+        (1 by default; 2 when a pain-point question opener pairs with a question CTA).
 
     Each reason says what to change, in words a person editing the draft can
     act on.
@@ -176,7 +179,7 @@ def style_problems(subject: str, body: str, *, kind: str = "cold", step: int = 1
         count = words(body)
         if count > cap:
             reasons.append(f"is {count} words; email {step} must be {cap} or fewer")
-        if body.count("?") > 1:
+        if body.count("?") > max(1, int(max_questions)):
             reasons.append("asks more than one question; keep the one that matters")
         if _SELF_OPENING_RE.match(_first_line(body)):
             reasons.append('opens with "I" or "we"; open with them, not you')

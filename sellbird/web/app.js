@@ -2,7 +2,7 @@ let currentTab = 'today';
 let companyDrill = false;      // true while viewing a single company's contacts
 let _companies = [], _prospects = [], _campaigns = [];
 let _signals = null;           // last /api/signals payload, for the cohort builder
-let _desk = { items: [], i: 0, staleWhileEditing: false };
+let _desk = { items: [], i: 0, staleWhileEditing: false, painPoints: [], unclear: 0, activeStep: {}, redrafting: {} };
 
 // ── Appearance ──
 //
@@ -2261,6 +2261,8 @@ async function loadOutbox() {
   const pending = data.pending || [];
   _desk.items = pending;
   _desk.footer = data.footer || '';
+  _desk.painPoints = Array.isArray(data.configured_pain_points) ? data.configured_pain_points : [];
+  _desk.unclear = Number(data.unclear_count) || 0;
   // Keep the desk on the draft being edited even if the list shifted.
   const editingAt = _desk.editing ? pending.findIndex(p => p.id === _desk.editing) : -1;
   if (editingAt >= 0) _desk.i = editingAt;
@@ -2495,72 +2497,225 @@ function heldReason(item) {
   return why.charAt(0).toUpperCase() + why.slice(1);
 }
 
-// The Outbox as the mockup draws it: a list of drafts, each opening in place
-// with the reason the person was picked, then Approve, Ask your agent, Skip.
+function isUnclearPainPoint(item) {
+  if (!item || item.kind !== 'sequence') return false;
+  const pp = (item.context && item.context.pain_point) || {};
+  return item.pain_point_id === 'unclear' || pp.id === 'unclear' || pp.confidence === 'unclear';
+}
+
+function groupKeyFor(item) {
+  if (item && item.kind === 'sequence' && item.prospect_id) return 'p:' + item.prospect_id;
+  return 'i:' + (item ? item.id : '');
+}
+
+function groupDeskItems(items) {
+  const map = new Map();
+  const groups = [];
+  for (const it of items) {
+    const key = groupKeyFor(it);
+    let g = map.get(key);
+    if (!g) {
+      g = { key, prospect_id: it.prospect_id || '', kind: it.kind || 'sequence', items: [] };
+      map.set(key, g);
+      groups.push(g);
+    }
+    g.items.push(it);
+  }
+  for (const g of groups) {
+    g.items.sort((a, b) => Number(a.step || 1) - Number(b.step || 1));
+  }
+  return groups;
+}
+
+function activeItemForGroup(g) {
+  if (!g || !g.items.length) return null;
+  if (_desk.editing) {
+    const ed = g.items.find(x => x.id === _desk.editing);
+    if (ed) return ed;
+  }
+  const wanted = _desk.activeStep[g.key];
+  return g.items.find(x => x.id === wanted) || g.items[0];
+}
+
+// The Outbox as the mockup draws it: one card per prospect thread showing
+// Research Dossier, Pain Point selector, and Steps 1–N together.
 function draftWhy(it) {
   const c = it.context || {};
   const signals = Object.entries(c.signals || {}).slice(0, 3).map(([k, v]) => k + ': ' + v);
-  const text = c.notes || signals.join('; ');
+  const text = c.notes || c.company_notes || signals.join('; ');
   const role = [c.contact_title, c.company].filter(Boolean).join(' at ');
   return {text, role};
 }
 
-function renderDraft(it) {
+function renderDossierHtml(it) {
   const c = it.context || {};
-  const name = c.contact || it.to_email || '';
-  const parts = String(name).split(/[\s@.]+/);
-  const open = _desk.open === it.id;
-  const held = heldReason(it);
-  const editing = _desk.editing === it.id;
+  const r = c.research || {};
   const why = draftWhy(it);
   const first = String(c.contact || '').split(' ')[0] || 'this person';
+  const hasDossier = !!(r.summary || r.acquisition_cues || r.team_cues || (r.verbatim_nouns && r.verbatim_nouns.length));
+  if (!hasDossier) {
+    return '<div class="agentnote">' + SPARK_SVG + '<div><b>Why ' + escHtml(first) + ':</b> ' +
+      (why.text ? escHtml(why.text) : 'no reason was recorded for this one, so check their site before you approve.') +
+      (why.role ? ' ' + escHtml(why.role) + '.' : '') + '</div></div>';
+  }
+  const lines = [];
+  if (r.summary) lines.push('<p class="dossier-line">' + escHtml(r.summary) + '</p>');
+  const meta = [];
+  if (r.team_cues) meta.push('<span><b>Team:</b> ' + escHtml(r.team_cues) + '</span>');
+  if (r.acquisition_cues) meta.push('<span><b>Enquiry / channel:</b> ' + escHtml(r.acquisition_cues) + '</span>');
+  if (r.temporal_cues) meta.push('<span><b>Timing:</b> ' + escHtml(r.temporal_cues) + '</span>');
+  if (r.verbatim_nouns && r.verbatim_nouns.length) {
+    meta.push('<span><b>Site terms:</b> ' + escHtml(r.verbatim_nouns.slice(0, 6).join(', ')) + '</span>');
+  }
+  const links = (r.source_urls || []).slice(0, 4).map(u => {
+    const href = safeHref(u);
+    if (!href) return '';
+    let label = u;
+    try { const parsed = new URL(u); label = parsed.pathname === '/' ? parsed.hostname : parsed.pathname; } catch {}
+    return '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + escHtml(label) + '</a>';
+  }).filter(Boolean).join(' · ');
+  return '<details class="agentnote dossier-box">' +
+    '<summary class="dossier-sum">' + SPARK_SVG + '<span><b>Research dossier</b>' +
+      (why.role ? ' · ' + escHtml(why.role) : '') +
+      (r.summary ? ' — <span class="muted">' + escHtml(r.summary.slice(0, 120)) + (r.summary.length > 120 ? '…' : '') + '</span>' : '') +
+    '</span></summary>' +
+    '<div class="dossier-body">' + lines.join('') +
+      (meta.length ? '<div class="dossier-meta">' + meta.join('') + '</div>' : '') +
+      (links ? '<div class="dossier-links">Sources: ' + links + '</div>' : '') +
+    '</div></details>';
+}
+
+function renderPainPointBar(g, primary) {
+  if (g.kind !== 'sequence' || !g.prospect_id) return '';
+  const pp = (primary.context && primary.context.pain_point) || {};
+  const configured = _desk.painPoints || [];
+  if (!configured.length && !pp.id) return '';
+  const pid = g.prospect_id;
+  const currentId = pp.id || 'unclear';
+  const unclear = isUnclearPainPoint(primary);
+  const busy = !!_desk.redrafting[pid];
+  const evidence = (pp.evidence || []).slice(0, 3);
+  const rationale = evidence.length
+    ? 'Evidence: ' + evidence.join(' · ')
+    : (pp.reasoning || (unclear ? 'Website signals were too thin to pick a bottleneck confidently.' : ''));
+  const opts = configured.map(p =>
+    '<option value="' + escHtml(p.id) + '"' + (currentId === p.id ? ' selected' : '') + '>' + escHtml(p.label) + '</option>'
+  ).join('') +
+    '<option value="unclear"' + (currentId === 'unclear' ? ' selected' : '') + '>Unclear (neutral open framing)</option>';
+  return '<div class="pp-bar' + (unclear ? ' pp-unclear' : '') + '">' +
+    '<div class="pp-info">' +
+      '<div class="pp-head"><b>Pain point:</b> ' +
+        '<span class="tag ' + (unclear ? 't-warn' : 't-pp') + '">' + escHtml(pp.label || (unclear ? 'Unclear' : currentId)) + '</span>' +
+        (pp.source ? '<span class="muted pp-src">(' + escHtml(pp.source === 'operator' ? 'locked by you' : 'classified') + ')</span>' : '') +
+      '</div>' +
+      (rationale ? '<div class="pp-why">' + escHtml(rationale) + '</div>' : '') +
+    '</div>' +
+    (configured.length ? '<div class="pp-ctrl">' +
+      '<select class="form-input pp-select" id="pp-sel-' + escHtml(pid) + '" aria-label="Pain point"' + (busy ? ' disabled' : '') + '>' + opts + '</select>' +
+      '<button type="button" class="btn btn-secondary btn-sm" ' + (busy ? 'disabled ' : '') +
+        'onclick="switchPainPoint(' + jsq(pid) + ')">' + (busy ? 'Redrafting…' : 'Switch &amp; Redraft') + '</button>' +
+    '</div>' : '') +
+  '</div>';
+}
+
+function renderProspectThread(g) {
+  const primary = g.items[0];
+  const it = activeItemForGroup(g);
+  const c = primary.context || {};
+  const pp = c.pain_point || {};
+  const name = c.contact || primary.to_email || '';
+  const parts = String(name).split(/[\s@.]+/);
+  const open = _desk.open === g.key;
+  const anyHeld = g.items.some(x => heldReason(x));
+  const held = heldReason(it);
+  const unclear = isUnclearPainPoint(primary);
+  const editing = _desk.editing === it.id;
   const unsaved = (editing && _desk.unsaved) || {subject: it.subject || '', body: it.body || ''};
   const fixedSubject = it.kind === 'reply' ? ' readonly title="A reply keeps its subject so it stays in the thread"' : '';
   const added = it.kind === 'sequence' && !(it.body || '').trimEnd().endsWith(_desk.footer) ? _desk.footer : '';
   const editedTag = it.edited && !held ? '<span class="tag" title="Edited since first drafted">Edited</span>' : '';
-  const kind = held ? '<span class="tag t-bad" title="' + appNameHtml() + ' held this for safety review">Held</span>'
-    : editedTag + '<span class="tag">' + (it.kind === 'reply' ? 'Reply' : 'Email ' + escHtml(String(it.step || 1))) + '</span>';
+  const ppTag = g.kind === 'sequence' && (pp.id || unclear)
+    ? (unclear
+        ? '<span class="tag t-warn" title="Excluded from Approve All until you review or pick a pain point">Unclear</span>'
+        : '<span class="tag t-pp">' + escHtml(pp.label || pp.id) + '</span>')
+    : '';
+  const stepCountTag = g.items.length > 1
+    ? '<span class="tag">' + g.items.length + ' emails</span>'
+    : '<span class="tag">' + (it.kind === 'reply' ? 'Reply' : 'Email ' + escHtml(String(it.step || 1))) + '</span>';
+  const headTags = (anyHeld ? '<span class="tag t-bad" title="' + appNameHtml() + ' held this for safety review">Held</span>' : '') +
+    ppTag + editedTag + stepCountTag;
+
+  const stepTabs = g.items.length > 1
+    ? '<div class="seq-tabs" role="tablist" aria-label="Sequence steps">' + g.items.map(s => {
+        const active = s.id === it.id;
+        const fc = s.fact_check || {};
+        const badgeDot = heldReason(s) ? ' !' : (fc.status === 'flagged' ? ' · check' : '');
+        return '<button type="button" role="tab" aria-selected="' + active + '" ' +
+          'class="seq-tab' + (active ? ' active' : '') + '" ' +
+          'onclick="selectGroupStep(' + jsq(g.key) + ',' + jsq(s.id) + ')">' +
+          'Email ' + escHtml(String(s.step || 1)) + badgeDot + '</button>';
+      }).join('') + '</div>'
+    : '';
+
+  const fc = it.fact_check || {};
+  const fcBanner = fc.status === 'flagged' && fc.issues && fc.issues.length
+    ? '<div class="banner wait">' + icon('alert') + '<div><b>Fact-check note</b><p>' +
+        escHtml(fc.issues.map(x => x.issue).join(' · ')) + '</p></div></div>'
+    : '';
+
   const draft = editing
     ? '<input id="desk-subject" class="desk-edit-subject" aria-label="Subject" value="' + escHtml(unsaved.subject) + '"' +
         fixedSubject + ' oninput="deskKeep()">' +
       '<textarea id="desk-body" class="desk-edit-body" aria-label="Email" rows="10" oninput="deskKeep()">' + escHtml(unsaved.body) + '</textarea>'
     : '<div><div class="subject">' + escHtml(it.subject || '(no subject)') + '</div>' +
       '<div class="body">' + escHtml(it.body) + '</div></div>';
+
+  const approveSeqBtn = (!editing && g.kind === 'sequence' && g.items.length > 1 && !anyHeld && g.prospect_id)
+    ? '<button class="btn btn-primary btn-sm" onclick="outboxApproveProspect(' + jsq(g.prospect_id) + ')">Approve all ' + g.items.length + ' steps</button>'
+    : '';
   const acts = editing
     ? '<button class="btn btn-primary btn-sm" onclick="deskSave(' + jsq(it.id) + ')">Save</button>' +
       '<button class="btn btn-sm" onclick="deskEdit(null)">Cancel</button>'
-    : '<button class="btn btn-primary btn-sm" onclick="outboxAct(' + jsq(it.id) + ',\'approve\')">Approve <kbd>A</kbd></button>' +
+    : approveSeqBtn +
+      '<button class="btn ' + (approveSeqBtn ? 'btn-secondary' : 'btn-primary') + ' btn-sm" onclick="outboxAct(' + jsq(it.id) + ',\'approve\')">' +
+        (g.items.length > 1 ? 'Approve Email ' + escHtml(String(it.step || 1)) : 'Approve') + ' <kbd>A</kbd></button>' +
       '<button class="btn btn-sm" onclick="askAboutDraft(' + jsq(it.id) + ')">Ask ' + escHtml(agentName()) + ' to change it</button>' +
       '<button class="btn btn-sm" onclick="deskEdit(' + jsq(it.id) + ')">Edit <kbd>E</kbd></button>' +
       '<button class="btn btn-ghost btn-sm" onclick="outboxAct(' + jsq(it.id) + ',\'reject\')">Skip <kbd>R</kbd></button>' +
       onlyYou();
-  return '<div class="draft' + (open ? ' open' : '') + '" data-id="' + escHtml(it.id) + '"><div class="draft-in">' +
-    '<button type="button" class="draft-head" aria-expanded="' + open + '" aria-controls="dm-' + escHtml(it.id) + '" ' +
-      'onclick="toggleDraft(' + jsq(it.id) + ')">' +
+
+  return '<div class="draft' + (open ? ' open' : '') + '" data-group="' + escHtml(g.key) + '" data-id="' + escHtml(it.id) + '"><div class="draft-in">' +
+    '<button type="button" class="draft-head" aria-expanded="' + open + '" aria-controls="dm-' + escHtml(g.key) + '" ' +
+      'onclick="toggleDraft(' + jsq(g.key) + ')">' +
       '<span class="who" aria-hidden="true">' + initials(parts[0], parts[1]) + '</span>' +
       '<span class="grow"><span class="t" style="display:block">' + escHtml(name) +
         (c.company ? ' <span class="muted" style="font-weight:400">· ' + escHtml(c.company) + '</span>' : '') + '</span>' +
-        '<span class="s" style="display:block">' + escHtml(it.subject || '(no subject)') + '</span></span>' +
-      kind + icon('chevron', 'chev') + '</button>' +
-    '<div class="draft-body" id="dm-' + escHtml(it.id) + '"><div><div class="draft-mail">' +
-      '<div class="agentnote">' + SPARK_SVG + '<div><b>Why ' + escHtml(first) + ':</b> ' +
-        (why.text ? escHtml(why.text) : 'no reason was recorded for this one, so check their site before you approve.') +
-        (why.role ? ' ' + escHtml(why.role) + '.' : '') + '</div></div>' +
+        '<span class="s" style="display:block">' + escHtml(primary.subject || '(no subject)') + '</span></span>' +
+      headTags + icon('chevron', 'chev') + '</button>' +
+    '<div class="draft-body" id="dm-' + escHtml(g.key) + '"><div><div class="draft-mail">' +
+      renderDossierHtml(primary) +
+      renderPainPointBar(g, primary) +
+      stepTabs +
       (held ? '<div class="banner wait">' + icon('alert') + '<div><b>' + appNameHtml() + ' held this instead of sending it</b>' +
         '<p>' + escHtml(held) + '. Read it first: text from a website or an email can try to steer what ' + appNameHtml() + ' writes.</p></div></div>' : '') +
-      '<p class="draft-to">To ' + escHtml(it.to_email) + ' · sends ' + escHtml(formatSendAt(it.send_at, 'pending')) + '</p>' +
+      fcBanner +
+      '<p class="draft-to">To ' + escHtml(it.to_email) + ' · sends ' + escHtml(formatSendAt(it.send_at, 'pending')) +
+        (fc.status === 'passed' ? ' · <span class="muted">fact-checked</span>' : fc.status === 'revised' ? ' · <span class="muted">fact-checked &amp; tightened</span>' : '') + '</p>' +
       draft + (added ? '<div class="desk-footer" title="Added when it sends">' + escHtml(added) + '</div>' : '') +
       '<div class="draft-acts">' + acts + '</div>' +
     '</div></div></div></div></div>';
 }
 
 function renderDesk(items) {
-  if (!_desk.open || !items.some(x => x.id === _desk.open)) _desk.open = items.length ? items[0].id : null;
+  const groups = groupDeskItems(items);
+  if (!_desk.open || !groups.some(g => g.key === _desk.open)) {
+    _desk.open = groups.length ? groups[0].key : null;
+  }
   const free = approvable();
-  const heldCount = Math.max(0, (_desk.total || items.length) - free);
-  const approveLabel = heldCount > 0 ? 'Approve ' + free : 'Approve all ' + free;
-  const approveTitle = heldCount > 0
-    ? heldCount + ' held for safety review must be approved individually'
+  const excludedCount = Math.max(0, (_desk.total || items.length) - free);
+  const approveLabel = excludedCount > 0 ? 'Approve ' + free : 'Approve all ' + free;
+  const approveTitle = excludedCount > 0
+    ? excludedCount + ' held or unclear-pain-point draft(s) must be reviewed individually'
     : 'Approve all ' + free + ' drafts';
   return '<section class="sec"><h2>Drafts' + (_desk.total > items.length
       ? ' <span class="hint" style="margin-left:0">the first ' + items.length + ' of ' + _desk.total + '</span>' : '') +
@@ -2569,8 +2724,8 @@ function renderDesk(items) {
         'title="Discard pending drafts and return prospects to New so ' + appNameHtml() + ' re-drafts with your current offer">Clear &amp; re-draft</button>' : '') +
       (free && !_desk.paused ? '<button class="btn btn-primary btn-sm" onclick="outboxApproveAll()" ' +
         'title="' + escHtml(approveTitle) + '">' + approveLabel + '</button>' : '') +
-    '</span></h2><div class="drafts">' + items.map(renderDraft).join('') + '</div>' +
-    '<p class="w-f" style="margin:0;padding:10px 20px 12px;border-top:1px solid var(--line)">Keys: <kbd>J</kbd> <kbd>K</kbd> move, ' +
+    '</span></h2><div class="drafts">' + groups.map(renderProspectThread).join('') + '</div>' +
+    '<p class="w-f" style="margin:0;padding:10px 20px 12px;border-top:1px solid var(--line)">Keys: <kbd>J</kbd> <kbd>K</kbd> move between people, ' +
       '<kbd>A</kbd> approve, <kbd>E</kbd> edit, <kbd>R</kbd> skip.</p></section>';
 }
 
@@ -2579,22 +2734,63 @@ function paintDesk() {
   if (el && _desk.items.length) el.innerHTML = renderDesk(_desk.items);
 }
 
-// How many Approve all would approve: every one waiting, less those Sellbird held.
+// How many Approve all would approve: every pending draft except held or unclear pain point.
 function approvable() {
-  const shown = _desk.items.length - _desk.items.filter(p => heldReason(p)).length;
-  return Math.max(shown, (_desk.total || 0) - _desk.items.filter(p => heldReason(p)).length);
+  const excludedShown = _desk.items.filter(p => heldReason(p) || isUnclearPainPoint(p)).length;
+  const shown = _desk.items.length - excludedShown;
+  const excludedTotal = Math.max(excludedShown, _desk.unclear || 0);
+  return Math.max(shown, Math.max(0, (_desk.total || 0) - excludedTotal));
 }
 
-// Open or close one draft in place. A second click mid-way reverses it:
-// the height is a transition, so it turns around from wherever it is.
-function toggleDraft(id) {
-  if (_desk.editing && _desk.editing !== id) { deskBusy(); return; }
-  openDraft(_desk.open === id ? null : id);
+function selectGroupStep(groupKey, itemId) {
+  if (deskBusy()) return;
+  _desk.open = groupKey;
+  _desk.activeStep[groupKey] = itemId;
+  paintDesk();
 }
-function openDraft(id) {
-  _desk.open = id;
+
+async function switchPainPoint(prospectId) {
+  if (deskBusy() || _desk.redrafting[prospectId]) return;
+  const sel = document.getElementById('pp-sel-' + prospectId);
+  if (!sel) return;
+  const painPointId = sel.value;
+  _desk.redrafting[prospectId] = true;
+  paintDesk();
+  const data = await api('/api/prospects/' + encodeURIComponent(prospectId) + '/pain-point', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({pain_point_id: painPointId, redraft: true}),
+  });
+  delete _desk.redrafting[prospectId];
+  if (data && data.success) {
+    showToast('Updated pain point and redrafted ' + (data.steps_drafted || 0) + ' step(s).', 'success');
+    await loadOutbox();
+  } else {
+    showToast(failMsg(data, 'Could not redraft for this pain point.'), 'error');
+    paintDesk();
+  }
+}
+
+async function outboxApproveProspect(prospectId) {
+  if (deskBusy()) return;
+  const data = await api('/api/outbox/prospect/' + encodeURIComponent(prospectId) + '/approve', {method: 'POST'});
+  if (data && data.success) {
+    showToast('Approved ' + (data.approved || 0) + ' step(s) for this sequence.', 'success');
+    await loadOutbox();
+  } else {
+    showToast(failMsg(data, 'Could not approve sequence.'), 'error');
+  }
+}
+
+// Open or close one prospect card in place.
+function toggleDraft(groupKey) {
+  if (_desk.editing) { deskBusy(); return; }
+  openDraft(_desk.open === groupKey ? null : groupKey);
+}
+function openDraft(groupKey) {
+  _desk.open = groupKey;
   document.querySelectorAll('#outbox-desk .draft').forEach(d => {
-    const on = d.dataset.id === _desk.open;
+    const on = d.dataset.group === _desk.open;
     d.classList.toggle('open', on);
     d.querySelector('.draft-head').setAttribute('aria-expanded', String(on));
   });
@@ -2649,7 +2845,11 @@ function deskEdit(id) {
   _desk.unsaved = null;
   const it = id ? _desk.items.find(x => x.id === id) : null;
   _desk.editingUpdatedAt = (it && it.updated_at != null) ? it.updated_at : null;
-  if (id) _desk.open = id;
+  if (it) {
+    const gk = groupKeyFor(it);
+    _desk.open = gk;
+    _desk.activeStep[gk] = it.id;
+  }
   if (!id && _desk.staleWhileEditing) {
     _desk.staleWhileEditing = false;
     loadOutbox();
@@ -2712,10 +2912,11 @@ async function deskSave(id) {
 }
 
 function deskGo(n) {
-  if (n < 0 || n >= _desk.items.length || deskBusy()) return;
+  const groups = groupDeskItems(_desk.items);
+  if (n < 0 || n >= groups.length || deskBusy()) return;
   _desk.i = n;
-  openDraft(_desk.items[n].id);
-  const row = document.querySelector('#outbox-desk .draft[data-id="' + CSS.escape(_desk.items[n].id) + '"] .draft-head');
+  openDraft(groups[n].key);
+  const row = document.querySelector('#outbox-desk .draft[data-group="' + CSS.escape(groups[n].key) + '"] .draft-head');
   if (row) row.focus({preventScroll: false});
 }
 
@@ -2723,15 +2924,17 @@ function deskGo(n) {
 document.addEventListener('keydown', e => {
   if (currentTab !== 'outbox' || e.metaKey || e.ctrlKey || e.altKey) return;
   if (_desk.editing) {
-    const typing = /^(input|textarea)$/i.test(e.target.tagName || '');
+    const typing = /^(input|textarea|select)$/i.test(e.target.tagName || '');
     if (e.key === 'Escape') { e.preventDefault(); deskEdit(null); }
     else if (!typing && 'jkare'.includes(e.key.toLowerCase())) { e.preventDefault(); deskBusy(); }
     return;
   }
   const tag = (e.target.tagName || '').toLowerCase();
-  if (tag === 'input' || tag === 'textarea' || e.target.isContentEditable) return;
-  const at = Math.max(0, _desk.items.findIndex(x => x.id === _desk.open));
-  const cur = _desk.items[at];
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
+  const groups = groupDeskItems(_desk.items);
+  const at = Math.max(0, groups.findIndex(g => g.key === _desk.open));
+  const curGroup = groups[at];
+  const cur = curGroup ? activeItemForGroup(curGroup) : null;
   const k = e.key.toLowerCase();
   if (k === 'j') { e.preventDefault(); deskGo(at + 1); }
   else if (k === 'k') { e.preventDefault(); deskGo(at - 1); }
@@ -2740,27 +2943,13 @@ document.addEventListener('keydown', e => {
   else if (k === 'e' && cur) { e.preventDefault(); deskEdit(cur.id); }
 });
 
-// Approve or skip: the row folds away, the next draft opens, and the dock,
-// the tab count and the answer line change at the same moment.
+// Approve or skip one step: updates counts and refreshes the prospect card cleanly.
 async function outboxAct(id, action) {
   if (deskBusy()) return;
   const data = await api('/api/outbox/' + encodeURIComponent(id) + '/' + action, {method: 'POST'});
   if (!(data && data.success)) { showToast(failMsg(data, 'Action failed.'), 'error'); loadOutbox(); return; }
-  const at = _desk.items.findIndex(x => x.id === id);
-  const next = _desk.items[at + 1] || _desk.items[at - 1];
-  _desk.items = _desk.items.filter(x => x.id !== id);
-  const row = document.querySelector('#outbox-desk .draft[data-id="' + CSS.escape(id) + '"]');
   showToast(action === 'approve' ? 'Approved. It sends on schedule.' : 'Skipped. This email won\'t go out.', 'success');
-  _desk.total = Math.max(_desk.items.length, (_desk.total || 0) - 1);
-  outboxCounts(_desk.total);
-  if (next) openDraft(next.id);
-  if (row) {
-    row.classList.add('leaving');
-    let gone = false;
-    const done = () => { if (gone) return; gone = true; row.remove(); loadOutbox(); };
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) setTimeout(done, 150);
-    else setTimeout(done, 220);
-  } else loadOutbox();
+  await loadOutbox();
 }
 
 // The Outbox's numbers everywhere they show, from one place.
@@ -2786,9 +2975,14 @@ function outboxAnswer(pending) {
 async function outboxApproveAll() {
   if (deskBusy()) return;
   const data = await api('/api/outbox/approve-all', {method: 'POST'});
-  if (data && data.success) showToast('Approved ' + data.approved + ' email(s).' + (data.held
-    ? ' ' + data.held + ' ' + appName() + ' held ' + (data.held === 1 ? 'is' : 'are') + ' left for you to read and approve one by one.'
-    : ''), 'success');
+  if (data && data.success) {
+    const notes = [];
+    if (data.held) notes.push(data.held + ' held for safety review');
+    if (data.unclear) notes.push(data.unclear + ' with an unclear pain point');
+    showToast('Approved ' + data.approved + ' email(s).' + (notes.length
+      ? ' Left ' + notes.join(' and ') + ' for you to review individually.'
+      : ''), 'success');
+  }
   else showToast(failMsg(data, 'Approve-all failed.'), 'error');
   loadOutbox();
 }
@@ -6420,6 +6614,7 @@ async function loadCompany() {
   _company = data;
   const o = data.offer || {}, p = data.product || {}, icp = data.icp || {}, s = data.persona || {};
   const objections = Object.entries(p.objection_responses || {});
+  const painPoints = Array.isArray(p.pain_points) ? p.pain_points : [];
   body.innerHTML = `
   <section class="card company-card" aria-labelledby="co-site-h">
     <div class="company-card-head">
@@ -6466,6 +6661,21 @@ async function loadCompany() {
     <div class="offer-actions">
       <button class="btn btn-primary btn-sm" onclick="saveCompanySection('email_rules')">Save rules</button>
       <button class="btn btn-secondary btn-sm" onclick="askSalAboutEmailRules()">Ask ${escHtml(agentName())} to draft rules</button>
+    </div>
+  </section>
+
+  <section class="card company-card" aria-labelledby="co-pains-h">
+    <div class="company-card-head">
+      <h3 id="co-pains-h">Buyer pain points</h3>
+      <span class="hint">Classified per prospect from their website before drafting Steps 1–3</span>
+    </div>
+    <p class="desc">Define the distinct operational bottlenecks your product solves. For each prospect, ${appNameHtml()} classifies which pain point fits their observable website signals and anchors every email in their sequence to it.</p>
+    <div id="co-pain-points" class="company-pains">
+      ${(painPoints.length ? painPoints : [{label: '', description: '', observable_signals: '', question_angle: '', payoff_angle: ''}]).map((pp, i) => painPointRow(pp, i)).join('')}
+    </div>
+    <div class="offer-actions">
+      <button class="btn btn-secondary btn-sm" onclick="addPainPoint()">Add a pain point</button>
+      <button class="btn btn-primary btn-sm" onclick="saveCompanySection('product', 'pain_points')">Save pain points</button>
     </div>
   </section>
 
@@ -6567,6 +6777,32 @@ async function loadCompany() {
   pollCompanyTrainStatus(true);
 }
 
+function painPointRow(pp, i) {
+  pp = pp || {};
+  return `<div class="company-pain" data-id="${escHtml(pp.id || '')}">
+    <div class="company-pain-head">
+      <div class="form-group" style="flex:1;margin-bottom:0"><label class="form-label" for="co-pp-l-${i}">Pain point label</label>
+        <input class="form-input co-pp-l" id="co-pp-l-${i}" value="${escHtml(pp.label || '')}" placeholder="e.g. Thin inbound demand"></div>
+      <button type="button" class="btn btn-ghost btn-sm" style="align-self:flex-end" onclick="this.closest('.company-pain').remove()">Remove</button>
+    </div>
+    <div class="company-grid">
+      <div class="form-group"><label class="form-label" for="co-pp-d-${i}">What the bottleneck is</label>
+        <textarea class="form-input co-pp-d" id="co-pp-d-${i}" rows="2" placeholder="Not enough steady new enquiries coming in between referrals">${escHtml(pp.description || '')}</textarea></div>
+      <div class="form-group"><label class="form-label" for="co-pp-s-${i}">Observable website clues</label>
+        <textarea class="form-input co-pp-s" id="co-pp-s-${i}" rows="2" placeholder="Solo operator, passive contact form, no paid ads or outbound engine">${escHtml(pp.observable_signals || '')}</textarea></div>
+      <div class="form-group"><label class="form-label" for="co-pp-q-${i}">How to ask about it</label>
+        <textarea class="form-input co-pp-q" id="co-pp-q-${i}" rows="2" placeholder="Ask whether keeping steady enquiries coming in is the harder part right now">${escHtml(pp.question_angle || '')}</textarea></div>
+      <div class="form-group"><label class="form-label" for="co-pp-p-${i}">How your product resolves it</label>
+        <textarea class="form-input co-pp-p" id="co-pp-p-${i}" rows="2" placeholder="Automated local outbound finds new prospects and runs outreach continuously">${escHtml(pp.payoff_angle || '')}</textarea></div>
+    </div>
+  </div>`;
+}
+
+function addPainPoint() {
+  const box = document.getElementById('co-pain-points');
+  box.insertAdjacentHTML('beforeend', painPointRow({}, box.children.length));
+}
+
 function objectionRow(k, v, i) {
   return `<div class="company-objection">
     <div class="form-group"><label class="form-label" for="co-ok-${i}">When they say</label>
@@ -6581,10 +6817,25 @@ function addObjection() {
   box.insertAdjacentHTML('beforeend', objectionRow('', '', box.children.length));
 }
 
-async function saveCompanySection(section, objectionsOnly) {
+async function saveCompanySection(section, subMode) {
   const v = id => document.getElementById(id).value;
   let fields;
-  if (section === 'product' && objectionsOnly) {
+  if (section === 'product' && subMode === 'pain_points') {
+    const out = [];
+    document.querySelectorAll('.company-pain').forEach(row => {
+      const label = row.querySelector('.co-pp-l').value.trim();
+      if (!label) return;
+      out.push({
+        id: row.dataset.id || '',
+        label,
+        description: row.querySelector('.co-pp-d').value.trim(),
+        observable_signals: row.querySelector('.co-pp-s').value.trim(),
+        question_angle: row.querySelector('.co-pp-q').value.trim(),
+        payoff_angle: row.querySelector('.co-pp-p').value.trim(),
+      });
+    });
+    fields = {pain_points: out};
+  } else if (section === 'product' && subMode) {
     const out = {};
     document.querySelectorAll('.company-objection').forEach(row => {
       const k = row.querySelector('.co-ok').value.trim(), a = row.querySelector('.co-ov').value.trim();

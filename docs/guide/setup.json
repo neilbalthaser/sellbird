@@ -47,7 +47,7 @@
         },
         {
           "path": "sellbird/config.py",
-          "sha": "166c140eea0dc55bc62cc3e502a2f8678a9c21e8"
+          "sha": "73c109fc2f55e70c7643f04eba76e87fcc925cf2"
         },
         {
           "path": "sellbird/secrets.py",
@@ -59,7 +59,7 @@
         },
         {
           "path": "sellbird/workspace_cli.py",
-          "sha": "c80c8a7358e939c7f5a6697ac4d3cbdcea3f13c6"
+          "sha": "0eaa14fba78bdc20e1d4d5316e47fcfb6e707ecc"
         },
         {
           "path": "sellbird/cli.py",
@@ -100,7 +100,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
         }
       ]
     },
@@ -117,20 +117,26 @@
         "your company",
         "product training",
         "train from website",
+        "buyer pain points",
+        "configure pain points",
         "offer strategy",
         "ideal customer profile",
         "icp settings"
       ],
-      "summary": "Configures what you sell, who you sell to, the offer every first email ends with, and who messages are sent from.",
-      "details": "Supports training product knowledge from a website URL (with optional Cloudflare Browser Rendering for JavaScript-heavy sites), editing ICP fields, and proposing or previewing your primary/entry offer and booking method.",
+      "summary": "Configures what you sell, buyer pain points, email writing rules, who you sell to, the offer every first email ends with, and who messages are sent from.",
+      "details": "Supports training product knowledge and initial buyer pain points from a website URL (with optional Cloudflare Browser Rendering for JavaScript-heavy sites), editing buyer pain points (label, description, observable website clues, question angle, and payoff angle) used to classify prospects before drafting Steps 1-N, editing ICP fields and email writing rules, and proposing or previewing your first-email offer.",
       "controls": [
+        {
+          "label": "Buyer pain points",
+          "effect": "Adds, edits, or removes workspace pain points used to classify prospects and keep Steps 1-N consistent."
+        },
         {
           "label": "Offer Editor",
           "effect": "Suggests, previews, proposes, and saves your first-email offer and booking preferences."
         },
         {
           "label": "Company Training",
-          "effect": "Learns product details from your website and saves them into workspace knowledge."
+          "effect": "Learns product details, ICP, objections, and initial pain points from your website."
         }
       ],
       "parent": "setup",
@@ -146,11 +152,11 @@
       "source_files": [
         {
           "path": "sellbird/offer.py",
-          "sha": "ef3318ff90b4b9390b4a61e2a9b85e97bd7bb4ea"
+          "sha": "eff2f74db672cc5063a29337ac9cd8888c45eb12"
         },
         {
           "path": "sellbird/trainer.py",
-          "sha": "347d43ed9831759f765d0f113014fd5cff649b68"
+          "sha": "0220ac670bde60f3af15a5b39c8e6f54bd1b0dcd"
         }
       ]
     },
@@ -384,7 +390,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
         }
       ]
     },
@@ -560,7 +566,7 @@
         },
         {
           "path": "sellbird/state.py",
-          "sha": "f3619fdaaf108048474c127bc7a48f9f6254856d"
+          "sha": "f26d38e2ee9b4db053f6d40db5c1f40c0856f3c6"
         }
       ]
     },
@@ -626,7 +632,7 @@
         "revoke agent"
       ],
       "summary": "Shows connected agent permissions, audit report of agent actions, and the switch to revoke agent access.",
-      "details": "External agents connect through scoped tokens and policy rules so final sending approval stays with you.",
+      "details": "External agents connect through scoped tokens and policy rules so they can read dossiers, edit pending drafts, or switch a prospect's pain point and redraft pending steps while final approval and sending always remain your click.",
       "controls": [
         {
           "label": "Agent Access Toggle",
@@ -644,7 +650,7 @@
       "source_files": [
         {
           "path": "sellbird/agent_policy.py",
-          "sha": "d03110e40bd57e1f8a735758b810909ee7c714c2"
+          "sha": "b513130593642f198e4785a8107916e278a90fa4"
         },
         {
           "path": "sellbird/connect.py",

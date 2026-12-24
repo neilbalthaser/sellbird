@@ -34,6 +34,13 @@ class Prospect(BaseModel):
     status: str = "new"        # new/contacted/replied/meeting/closed/lost
     score: int = 0
     personalization_notes: str = ""
+    # Per-prospect pain-point classification (grounded in company research).
+    pain_point_id: str = ""
+    pain_point_label: str = ""
+    pain_point_confidence: str = ""     # high / medium / unclear / ""
+    pain_point_evidence: list[str] = Field(default_factory=list)
+    pain_point_reasoning: str = ""
+    pain_point_source: str = ""         # agent / operator / ""
     # IANA time zone for the send window ("Europe/Oslo"), once known.
     timezone: str = ""
     # legacy fields kept for backwards compat with existing code

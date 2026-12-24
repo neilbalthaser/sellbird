@@ -21,7 +21,7 @@ from sellbird import brand, dashboard_auth, dashboard_instance, home
 from sellbird.demo_seed import seed_home_demo
 from sellbird.integrations.linkedin import expected_chromium_headless_shell_revision
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 
 
 def _read_engine_version() -> str:
@@ -100,6 +100,7 @@ def _default_local_config(
             "pricing": "",
             "key_benefits": [],
             "objection_responses": {},
+            "pain_points": [],
             "offer": {
                 "primary": "",
                 "entry": "",

@@ -397,7 +397,8 @@ def test_workspace_version_cli_returns_pure_json(tmp_path):
     )
     assert res.returncode == 0, res.stderr
     data = json.loads(res.stdout)
-    assert data["contract_version"] == 1
+    from sellbird.workspace_cli import CONTRACT_VERSION
+    assert data["contract_version"] == CONTRACT_VERSION
     assert isinstance(data["engine_version"], str) and data["engine_version"]
     assert isinstance(data["commit"], str) and data["commit"]
     assert isinstance(data["playwright_version"], str) and data["playwright_version"]

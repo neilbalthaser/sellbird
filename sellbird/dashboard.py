@@ -3217,8 +3217,12 @@ async def _with_context(items: list[dict]) -> list[dict]:
 
     people = {r["id"]: r for r in (await query_db(
         "SELECT p.id, p.first_name, p.last_name, p.title, p.source, p.email_status, "
-        "p.score, p.personalization_notes, p.company_id, c.name AS company_name, "
-        "c.domain, c.website, c.description, c.industry AS found_by "
+        "p.score, p.personalization_notes, p.company_id, "
+        "p.pain_point_id, p.pain_point_label, p.pain_point_confidence, "
+        "p.pain_point_evidence_json, p.pain_point_reasoning, p.pain_point_source, "
+        "c.name AS company_name, c.domain, c.website, c.description, "
+        "c.industry AS found_by, c.company_size, c.notes AS company_notes, "
+        "c.research_json "
         "FROM prospects p LEFT JOIN companies c ON c.id = p.company_id "
         f"WHERE p.id IN ({_in(pids)})", tuple(pids)) if pids else [])}
     campaigns = {r["id"]: r["name"] for r in (await query_db(
@@ -3272,12 +3276,33 @@ async def _with_context(items: list[dict]) -> list[dict]:
 
     for item in items:
         p = people.get(item.get("prospect_id")) or {}
+        try:
+            research = json.loads(p.get("research_json") or "{}")
+            if not isinstance(research, dict):
+                research = {}
+        except (ValueError, TypeError):
+            research = {}
+        try:
+            pp_evidence = json.loads(p.get("pain_point_evidence_json") or "[]")
+            if not isinstance(pp_evidence, list):
+                pp_evidence = []
+        except (ValueError, TypeError):
+            pp_evidence = []
+        try:
+            fact_check = json.loads(item.get("fact_check_json") or "{}")
+            if not isinstance(fact_check, dict):
+                fact_check = {}
+        except (ValueError, TypeError):
+            fact_check = {}
         item["edited"] = item.get("id") in edited_ids
+        item["fact_check"] = fact_check
         item["context"] = {
             "campaign": campaigns.get(item.get("campaign_id"), ""),
             "company": p.get("company_name", ""),
+            "company_size": p.get("company_size", ""),
             "website": p.get("website") or (f"https://{p['domain']}" if p.get("domain") else ""),
             "description": p.get("description", ""),
+            "company_notes": p.get("company_notes", ""),
             "found_by": p.get("found_by", ""),
             "contact": " ".join(x for x in (p.get("first_name"), p.get("last_name")) if x),
             "contact_title": p.get("title", ""),
@@ -3286,6 +3311,15 @@ async def _with_context(items: list[dict]) -> list[dict]:
             "score": p.get("score"),
             "notes": p.get("personalization_notes", ""),
             "signals": signals.get(p.get("company_id"), {}),
+            "research": research,
+            "pain_point": {
+                "id": p.get("pain_point_id") or item.get("pain_point_id") or "",
+                "label": p.get("pain_point_label") or "",
+                "confidence": p.get("pain_point_confidence") or "",
+                "evidence": pp_evidence,
+                "reasoning": p.get("pain_point_reasoning") or "",
+                "source": p.get("pain_point_source") or "",
+            },
         }
     return items
 
@@ -3299,9 +3333,18 @@ async def get_outbox_api():
         # A send cut off mid-way shows up under Didn't send even when Sellbird
         # isn't running.
         await state.fail_stale_sending_outbox()
+        configured_pains: list[dict] = []
+        try:
+            from sellbird.config import load_config
+            cfg = load_config()
+            configured_pains = [pp.model_dump() for pp in (getattr(cfg.product, "pain_points", None) or [])]
+        except Exception:
+            configured_pains = []
         return {
             **_compliance_view(),
             "paused": await state.get_setting("sending_paused"),
+            "configured_pain_points": configured_pains,
+            "unclear_count": await state.count_unclear_pending(),
             "pending": await _with_context(
                 await state.get_outbox(status="pending_review", limit=100)),
             # Each list is bounded for the UI; the *_total counts reflect every row in the DB.
@@ -3602,10 +3645,137 @@ async def outbox_approve_all():
         state = _state()
         await state.init_db()
         n = await state.approve_outbox()
-        # Held ones (possible planted link or leak) are approved one by one.
-        return {"success": True, "approved": n, "held": await state.count_held_for_review()}
+        # Held ones (possible planted link or leak) and unclear pain-point drafts
+        # are reviewed and approved individually.
+        out = {
+            "success": True,
+            "approved": n,
+            "held": await state.count_held_for_review(),
+        }
+        unclear = await state.count_unclear_pending()
+        if unclear:
+            out["unclear"] = unclear
+        return out
     except Exception as e:
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)
+
+
+@app.post("/api/outbox/prospect/{prospect_id}/approve")
+async def outbox_approve_prospect(prospect_id: str, request: Request):
+    """Approve all pending_review sequence steps for one prospect (human-only)."""
+    if getattr(getattr(request, "state", None), "principal", "") == "agent":
+        return _refuse("Approving drafts requires your click.", 403)
+    try:
+        state = _state()
+        await state.init_db()
+        n = await state.approve_outbox_for_prospect(prospect_id)
+        return {"success": bool(n), "approved": n}
+    except Exception as e:
+        return JSONResponse({"success": False, "message": str(e)}, status_code=500)
+
+
+@app.post("/api/prospects/{prospect_id}/pain-point")
+async def set_prospect_pain_point_route(prospect_id: str, request: Request):
+    """Lock a prospect's pain point and optionally redraft all pending_review sequence steps."""
+    from sellbird.agents.writer import Writer
+    from sellbird.config import EmailRulesError
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    pain_point_id = str(body.get("pain_point_id") or "").strip().lower()
+    if not pain_point_id:
+        return JSONResponse(
+            {"success": False, "message": "pain_point_id is required."},
+            status_code=400,
+        )
+    redraft = bool(body.get("redraft", True))
+
+    try:
+        brain, state, config = await _offer_brain()
+    except Exception as e:
+        return JSONResponse({"success": False, "message": f"Couldn't load workspace config: {e}"}, status_code=500)
+
+    prospect = await state.get_prospect(prospect_id)
+    if prospect is None:
+        return JSONResponse({"success": False, "message": f"Prospect '{prospect_id}' not found."}, status_code=404)
+
+    configured = list(getattr(config.product, "pain_points", None) or [])
+    matched = next((pp for pp in configured if pp.id == pain_point_id), None)
+    if pain_point_id != "unclear" and matched is None:
+        valid = ", ".join([pp.id for pp in configured] + ["unclear"])
+        return JSONResponse(
+            {"success": False, "message": f"Unknown pain point '{pain_point_id}'. Available: {valid}."},
+            status_code=400,
+        )
+
+    principal = getattr(getattr(request, "state", None), "principal", "")
+    actor = "agent" if principal == "agent" else "dashboard"
+
+    if not redraft:
+        label = matched.label if matched else "Unclear"
+        confidence = "high" if matched else "unclear"
+        await state.set_prospect_pain_point(
+            prospect.id,
+            pain_point_id=pain_point_id,
+            label=label,
+            confidence=confidence,
+            evidence=list(prospect.pain_point_evidence or []),
+            reasoning="Locked by operator." if matched else "Marked unclear by operator.",
+            source="operator",
+        )
+        await state.log_action(
+            "pain_point_set",
+            actor,
+            {"prospect_id": prospect.id, "pain_point_id": pain_point_id, "redraft": False},
+        )
+        if principal == "agent":
+            _nav.push_refresh("outbox", prospect.id)
+        return {
+            "success": True,
+            "prospect_id": prospect.id,
+            "pain_point": {
+                "id": pain_point_id,
+                "label": label,
+                "confidence": confidence,
+                "evidence": list(prospect.pain_point_evidence or []),
+                "reasoning": "Locked by operator." if matched else "Marked unclear by operator.",
+                "source": "operator",
+            },
+            "redrafted": False,
+        }
+
+    writer = Writer(brain, state, config, None)
+    try:
+        result = await writer.redraft_prospect_sequence(
+            prospect.id, pain_point_id=pain_point_id
+        )
+    except EmailRulesError as e:
+        return JSONResponse({"success": False, "message": f"Email rules error: {e}"}, status_code=400)
+    except ValueError as e:
+        return JSONResponse({"success": False, "message": str(e)}, status_code=400)
+    except LookupError as e:
+        return JSONResponse({"success": False, "message": str(e)}, status_code=404)
+    except Exception as e:
+        logger.warning(f"Pain-point redraft failed for {prospect_id}: {e}")
+        return JSONResponse({"success": False, "message": f"Redraft failed: {e}"}, status_code=502)
+
+    await state.log_action(
+        "pain_point_redraft",
+        actor,
+        {
+            "prospect_id": prospect.id,
+            "pain_point_id": pain_point_id,
+            "steps_drafted": result.get("steps_drafted", 0),
+        },
+    )
+    if principal == "agent":
+        _nav.push_refresh("outbox", prospect.id)
+    return {"success": True, "redrafted": True, **result}
 
 
 @app.post("/api/outbox/{item_id}/approve")

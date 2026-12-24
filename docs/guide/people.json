@@ -42,7 +42,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
         }
       ]
     },
@@ -97,7 +97,7 @@
         },
         {
           "path": "sellbird/models/prospect.py",
-          "sha": "376506592eabe936593e5ca53fdbfa407bea9f8e"
+          "sha": "570f6dc462e2b02b3638c7df253690321dc88fc5"
         },
         {
           "path": "sellbird/deals.py",
@@ -144,7 +144,7 @@
         },
         {
           "path": "sellbird/models/company.py",
-          "sha": "0c261d059dc86cc87022d11684f8bfa4b30b7fbf"
+          "sha": "af6ac8e03b97380ce49391759db77862eda979ce"
         }
       ]
     },
@@ -182,7 +182,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
         },
         {
           "path": "sellbird/deals.py",

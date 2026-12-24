@@ -31,6 +31,9 @@ class Company(BaseModel):
     # (hiring, funding, ...) as [{"type": ..., "detail": ..., "found_at": ...}]
     tech_stack: list[str] = Field(default_factory=list)
     signals: list[dict] = Field(default_factory=list)
+    # Persisted structured research dossier from website analysis.
+    research: dict = Field(default_factory=dict)
+    research_updated_at: datetime | None = None
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
 

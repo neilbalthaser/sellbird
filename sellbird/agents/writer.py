@@ -15,7 +15,11 @@ import re
 from datetime import datetime, timezone
 
 from sellbird.brain import Brain
-from sellbird.config import EmailRulesError, SellbirdConfig, compliance_of, load_email_rules
+from sellbird.collectors.qualify import ensure_company_research
+from sellbird.config import (
+    EmailRulesError, PainPointConfig, SellbirdConfig, compliance_of,
+    load_email_rules, scout_policy, send_window_of,
+)
 from sellbird.email_style import (
     BREAKUP_MAX_WORDS, FIRST_EMAIL_MAX_WORDS, FOLLOW_UP_MAX_WORDS,
     style_problems, tidy, with_sign_off,
@@ -23,6 +27,7 @@ from sellbird.email_style import (
 from sellbird.humanize import humanize, humanizer_enabled
 from sellbird.integrations.mail_provider import NATIVE_PROVIDERS
 from sellbird.models.campaign import Campaign, EmailStep
+from sellbird.sequence_staging import compute_step_schedule, resolve_recipient_zone
 from sellbird.state import StateManager, writable_email_statuses
 from sellbird.sending_mode import sync_sending_mode
 from sellbird.site_facts import site_facts
@@ -217,29 +222,44 @@ class Writer:
     def is_native(self) -> bool:
         return self.config.channels.email.provider in NATIVE_PROVIDERS
 
+    def _configured_pain_points(self) -> list[PainPointConfig]:
+        pains = getattr(getattr(self.config, "product", None), "pain_points", None)
+        return list(pains or [])
+
+    def _use_per_prospect_sequences(self) -> bool:
+        """Draft full per-prospect sequences (Steps 1..N) when native email is
+        backed by local inference or configured pain-point classification."""
+        return self.is_native and (
+            scout_policy(self.config).is_local or bool(self._configured_pain_points())
+        )
+
+    def _refresh_live_config(self) -> None:
+        from sellbird.workspace_home import current_home
+        if current_home().hosted:
+            return
+        try:
+            from sellbird.config import load_config
+            source_path = getattr(self.config, "_source_path", None)
+            if source_path:
+                fresh = load_config(source_path)
+                self.config.product.offer = fresh.product.offer
+                self.config.product.pain_points = fresh.product.pain_points
+                self.config.writer.email_rules = fresh.writer.email_rules
+                self.config.channels.email.send_to_risky = fresh.channels.email.send_to_risky
+            else:
+                self.config.product.offer = load_config().product.offer
+        except Exception:
+            pass
+
     async def run(self):
         """Create email campaigns for prospects that need outreach."""
         logger.info("Writer: Crafting email campaigns...")
 
         # Load foundational skills for this agent
         self.skills = self.brain.load_skills_for_agent("writer")
-        # The offer can change in the dashboard while Sellbird runs: use the
-        # one saved now, not the one read at startup. A hosted workspace's
-        # config comes from its own store, never a file, so it's left alone.
-        from sellbird.workspace_home import current_home
-        if not current_home().hosted:
-            try:
-                from sellbird.config import load_config
-                source_path = getattr(self.config, "_source_path", None)
-                if source_path:
-                    fresh = load_config(source_path)
-                    self.config.product.offer = fresh.product.offer
-                    self.config.writer.email_rules = fresh.writer.email_rules
-                    self.config.channels.email.send_to_risky = fresh.channels.email.send_to_risky
-                else:
-                    self.config.product.offer = load_config().product.offer
-            except Exception:
-                pass
+        # The offer, pain points, and email rules can change in the dashboard
+        # while Sellbird runs: read the saved config now, not startup state.
+        self._refresh_live_config()
         try:
             self.email_rules = load_email_rules(self.config)
         except EmailRulesError as e:
@@ -326,6 +346,12 @@ class Writer:
                 f"Writer: Creating campaign '{batch_name}' for "
                 f"{len(prospects)} prospects."
             )
+
+            if self._use_per_prospect_sequences():
+                await self._run_per_prospect_batch(batch_name, prospects)
+                if getattr(self.brain, "paused_reason", ""):
+                    return
+                continue
 
             # Generate the email sequence
             self._no_reply = False
@@ -558,8 +584,11 @@ class Writer:
             + lines
         )
 
-    async def _write_personal_email(self, prospect) -> dict | None:
-        """One grounded draft for one person. Facts in, one email out."""
+    async def _build_prospect_evidence(
+        self, prospect, *, ensure_research: bool = False
+    ) -> tuple[list[str], str, object | None, dict]:
+        """Collect all grounded facts for one prospect (company dossier, notes,
+        size, signals, site facts, and startup facts)."""
         inbox_rule = ""
         if prospect.is_company_inbox:
             facts = [
@@ -585,11 +614,52 @@ class Writer:
                 company = await self.state.get_company(prospect.company_id)
             except Exception:
                 company = None
+
+        research: dict = {}
         if company:
+            if ensure_research:
+                try:
+                    research = await ensure_company_research(
+                        self.brain, self.state, company, self.config
+                    )
+                except Exception as e:
+                    logger.debug(f"Writer: ensure_company_research failed for {company.domain}: {e}")
+                    research = dict(getattr(company, "research", None) or {})
+            else:
+                research = dict(getattr(company, "research", None) or {})
+
             if company.location:
                 facts.append(f"- Location: {company.location}")
+            if company.company_size:
+                facts.append(f"- Estimated team size: {company.company_size}")
             if company.description:
                 facts.append(f"- What the company says about itself: {company.description}")
+            if company.notes:
+                facts.append(f"- BDR screening brief: {company.notes}")
+            if research:
+                if research.get("summary"):
+                    facts.append(f"- Website research summary: {research['summary']}")
+                if research.get("verbatim_nouns"):
+                    facts.append(
+                        "- Verbatim domain terms from their site: "
+                        + ", ".join(str(x) for x in research["verbatim_nouns"][:8])
+                    )
+                if research.get("team_cues"):
+                    facts.append(f"- Observed team & founder cues: {research['team_cues']}")
+                if research.get("acquisition_cues"):
+                    facts.append(f"- Observed acquisition & enquiry model: {research['acquisition_cues']}")
+                if research.get("enquiry_model"):
+                    facts.append(
+                        "- Detected site enquiry/channel signals: "
+                        + ", ".join(str(x) for x in research["enquiry_model"])
+                    )
+                if research.get("temporal_cues"):
+                    facts.append(f"- Observed timing/seasonal cues: {research['temporal_cues']}")
+                if research.get("unknowns"):
+                    facts.append(
+                        "- Unstated on website (keep unassumed): "
+                        + "; ".join(str(x) for x in research["unknowns"][:8])
+                    )
             if company.tech_stack:
                 facts.append(f"- Tools detected on their website: {', '.join(company.tech_stack[:6])}")
             for signal in company.signals[:3]:
@@ -602,6 +672,659 @@ class Writer:
         startup = await self._startup(prospect.company_id)
         if startup is not None:
             facts.extend(startup)
+        return facts, inbox_rule, company, research
+
+    def _find_pain_point_config(self, pain_point_id: str) -> PainPointConfig | None:
+        target = (pain_point_id or "").strip().lower()
+        for pp in self._configured_pain_points():
+            if pp.id == target:
+                return pp
+        return None
+
+    async def classify_pain_point(
+        self,
+        prospect,
+        *,
+        facts: list[str],
+        force: bool = False,
+        explicit_pain_point_id: str | None = None,
+    ) -> dict | None:
+        """Stage 1: Classify which configured product pain point applies to ``prospect``.
+
+        Returns None when no pain points are configured for this workspace.
+        Honors an existing operator override unless ``force`` or
+        ``explicit_pain_point_id`` is passed.
+        """
+        configured = self._configured_pain_points()
+        if not configured:
+            return None
+
+        if explicit_pain_point_id is not None:
+            pid = (explicit_pain_point_id or "").strip().lower() or "unclear"
+            if pid == "unclear":
+                info = {
+                    "id": "unclear",
+                    "label": "Unclear",
+                    "confidence": "unclear",
+                    "evidence": list(getattr(prospect, "pain_point_evidence", None) or []),
+                    "reasoning": "Selected by operator for open/neutral framing.",
+                    "source": "operator",
+                    "config": None,
+                }
+            else:
+                pp = self._find_pain_point_config(pid)
+                if pp is None:
+                    raise ValueError(f"Unknown pain point '{explicit_pain_point_id}'")
+                info = {
+                    "id": pp.id,
+                    "label": pp.label,
+                    "confidence": "high",
+                    "evidence": list(getattr(prospect, "pain_point_evidence", None) or []),
+                    "reasoning": "Locked by operator.",
+                    "source": "operator",
+                    "config": pp,
+                }
+            await self.state.set_prospect_pain_point(
+                prospect.id,
+                pain_point_id=info["id"],
+                label=info["label"],
+                confidence=info["confidence"],
+                evidence=info["evidence"],
+                reasoning=info["reasoning"],
+                source="operator",
+            )
+            prospect.pain_point_id = info["id"]
+            prospect.pain_point_label = info["label"]
+            prospect.pain_point_confidence = info["confidence"]
+            prospect.pain_point_evidence = info["evidence"]
+            prospect.pain_point_reasoning = info["reasoning"]
+            prospect.pain_point_source = "operator"
+            return info
+
+        if not force and getattr(prospect, "pain_point_source", "") == "operator" and getattr(prospect, "pain_point_id", ""):
+            pid = prospect.pain_point_id
+            pp = None if pid == "unclear" else self._find_pain_point_config(pid)
+            if pid == "unclear" or pp is not None:
+                return {
+                    "id": pid,
+                    "label": pp.label if pp else "Unclear",
+                    "confidence": "unclear" if pid == "unclear" else (prospect.pain_point_confidence or "high"),
+                    "evidence": list(getattr(prospect, "pain_point_evidence", None) or []),
+                    "reasoning": getattr(prospect, "pain_point_reasoning", "") or "Locked by operator.",
+                    "source": "operator",
+                    "config": pp,
+                }
+
+        catalog_lines = []
+        for pp in configured:
+            block = [f"- id: {pp.id}", f"  label: {pp.label}"]
+            if pp.description:
+                block.append(f"  description: {pp.description}")
+            if pp.observable_signals:
+                block.append(f"  observable_signals: {pp.observable_signals}")
+            catalog_lines.append("\n".join(block))
+
+        prompt = f"""You are a BDR analyst diagnosing which single operational bottleneck from our product's pain-point taxonomy best fits this prospect based strictly on observable facts.
+
+Product: {self.config.product.name} — {self.config.product.description}
+
+Configured pain points (choose one id from this list, or "unclear" when the observable facts are too thin to tell):
+{chr(10).join(catalog_lines)}
+
+Observable facts about this prospect and their company:
+{fence(chr(10).join(facts), "prospect research")}
+
+{UNTRUSTED_RULE}
+
+Guidelines:
+- Reason strictly from the observable facts above (enquiry/booking flow, team size cues, channel mix, services, signals).
+- Distinguish between lack of inbound demand versus operational overload from existing inbound volume based on what the site actually shows.
+- Choose "unclear" whenever the observable evidence is genuinely insufficient rather than guessing.
+- Cite 1 to 3 short, verbatim observable clues from the facts above under "evidence".
+
+Return ONLY a JSON object:
+{{
+  "pain_point_id": "<one configured id or unclear>",
+  "confidence": "high" | "medium" | "unclear",
+  "evidence": ["short observable clue from the facts"],
+  "reasoning": "1-2 plain sentences explaining why this bottleneck fits the observable evidence"
+}}"""
+
+        result = await self.brain.think_json(
+            prompt,
+            session_id="sellbird-writer-classify",
+            agent="writer",
+            task="classify_pain_point",
+        )
+        if not isinstance(result, dict):
+            raw_id = "unclear"
+            confidence = "unclear"
+            evidence: list[str] = []
+            reasoning = "Could not classify from available website evidence."
+        else:
+            raw_id = str(result.get("pain_point_id") or "unclear").strip().lower()
+            confidence = str(result.get("confidence") or "").strip().lower()
+            raw_ev = result.get("evidence")
+            evidence = [
+                " ".join(str(x).split()).strip()[:300]
+                for x in (raw_ev if isinstance(raw_ev, list) else [])
+                if str(x).strip()
+            ][:5]
+            reasoning = " ".join(str(result.get("reasoning") or "").split()).strip()[:500]
+
+        pp = None if raw_id == "unclear" else self._find_pain_point_config(raw_id)
+        if pp is None:
+            resolved_id = "unclear"
+            label = "Unclear"
+            confidence = "unclear"
+        else:
+            resolved_id = pp.id
+            label = pp.label
+            if confidence not in ("high", "medium"):
+                confidence = "medium"
+
+        await self.state.set_prospect_pain_point(
+            prospect.id,
+            pain_point_id=resolved_id,
+            label=label,
+            confidence=confidence,
+            evidence=evidence,
+            reasoning=reasoning,
+            source="agent",
+        )
+        prospect.pain_point_id = resolved_id
+        prospect.pain_point_label = label
+        prospect.pain_point_confidence = confidence
+        prospect.pain_point_evidence = evidence
+        prospect.pain_point_reasoning = reasoning
+        prospect.pain_point_source = "agent"
+        return {
+            "id": resolved_id,
+            "label": label,
+            "confidence": confidence,
+            "evidence": evidence,
+            "reasoning": reasoning,
+            "source": "agent",
+            "config": pp,
+        }
+
+    @staticmethod
+    def _pain_point_block(pain_point: dict | None) -> str:
+        """Render the prospect's locked pain point into affirmative writer guidance."""
+        if not pain_point:
+            return ""
+        pid = pain_point.get("id") or ""
+        ev_lines = "\n".join(f"  - {e}" for e in (pain_point.get("evidence") or [])[:4])
+        if pid == "unclear" or pain_point.get("config") is None:
+            return (
+                "\n\nDIAGNOSED PAIN POINT: Unclear (insufficient observable signal)\n"
+                "- Open with one concrete, verifiable observation from their site using their own terms.\n"
+                "- Frame the operational bottleneck as a light, open-ended question inviting them to share where their constraint sits.\n"
+                "- Keep every step in the sequence consistent and grounded without assuming unstated strain."
+            )
+        pp: PainPointConfig = pain_point["config"]
+        lines = [
+            f"\n\nDIAGNOSED PAIN POINT FOR THIS ENTIRE SEQUENCE: {pp.label}",
+        ]
+        if pp.description:
+            lines.append(f"- Bottleneck: {pp.description}")
+        if ev_lines:
+            lines.append(f"- Observable evidence supporting this diagnosis:\n{ev_lines}")
+        if pp.question_angle:
+            lines.append(f"- How to ask about it: {pp.question_angle}")
+        if pp.payoff_angle:
+            lines.append(f"- How the product resolves it: {pp.payoff_angle}")
+        lines.extend([
+            "- State observable website facts plainly, and surface the inferred bottleneck as an open question the prospect can confirm or correct.",
+            "- Anchor every step (Email 1 through the final step) to this same diagnosed pain point so the sequence tells one cohesive story.",
+        ])
+        return "\n".join(lines)
+
+    async def _write_personal_sequence(
+        self,
+        prospect,
+        *,
+        facts: list[str],
+        inbox_rule: str = "",
+        pain_point: dict | None = None,
+    ) -> list[EmailStep]:
+        """Stage 2: Draft all steps (1..N) for ONE specific prospect around one locked pain point."""
+        length = self._sequence_length()
+        prompt = self.brain.load_prompt(
+            "writer",
+            product_name=self.config.product.name,
+            product_description=self.config.product.description,
+            product_benefits="\n".join(f"- {b}" for b in self.config.product.key_benefits),
+            product_pricing=self.config.product.pricing,
+            persona_name=self.config.persona.name,
+            persona_company=self.config.persona.company,
+            persona_role=self.config.persona.role,
+            persona_tone=self.config.persona.tone,
+        ) or ""
+        if self.skills:
+            prompt += "\n\n" + self.skills
+        prompt += self._signal_guide("\n".join(facts))
+        if await self._startup(prospect.company_id) is not None:
+            prompt += self._startup_playbook()
+        prompt += await self._feedback_block([prospect.id])
+        rules = getattr(self, "email_rules", "")
+        prompt += offer_block(self.config)
+        prompt += self._pain_point_block(pain_point)
+        prompt += operator_rules_block(rules)
+
+        if rules:
+            shape = (
+                "- Email 1 is the first touch" + (
+                    "." if length == 1 else ", email 2 a follow-up 3 days later." if length == 2 else
+                    f", email 2 a follow-up 3 days later, and each one after that 4 days after\n"
+                    f"  the one before, up to email {length}.") +
+                " Follow the OPERATOR'S EMAIL RULES above for\n"
+                "  each step's length, structure, continuity, what it says about the product, links and subject line.\n"
+                "- Write the actual text directly to this person (no merge variables: you know their name and company)."
+            )
+            strict = "- Follow every STRICT EMAIL RULE above that the operator's rules don't replace."
+        else:
+            shape = (
+                sequence_shape(length)
+                + "\n- Write the actual text directly to this person (no merge variables: you know their name and company)."
+            )
+            strict = "- Follow every STRICT EMAIL RULE above."
+
+        example = ",\n".join(
+            f'  {{"step": {n}, "subject": "...", "body": "...", "delay_days": {follow_up_delay(n)}}}'
+            for n in range(1, length + 1)
+        )
+        prompt += f"""
+
+Write a cohesive cold outreach sequence of exactly {length} email{"" if length == 1 else "s"} specifically for this person.
+
+FACTS: everything verified from their website and research. Ground every claim about them in these facts and keep traits listed as unstated unassumed:
+{fence(chr(10).join(facts), "prospect research")}
+
+{UNTRUSTED_RULE}
+
+Requirements:
+{shape}
+{footer_rule(self.config, rules)}
+{strict}{inbox_rule}
+
+Return ONLY a JSON array of {length} item{"" if length == 1 else "s"} (no markdown fences, no commentary):
+[
+{example}
+]"""
+
+        result = await self.brain.think_json(
+            prompt,
+            session_id="sellbird-writer",
+            agent="writer",
+            task="personal_sequence",
+        )
+        self._no_reply = result is None and bool(getattr(self.brain, "last_reply_empty", False))
+        steps = self._parse_sequence(result, length)
+        if not steps:
+            return []
+
+        polished = await humanize(
+            self.brain,
+            [{"subject": s.subject, "body": s.body} for s in steps],
+            agent="writer",
+            enabled=humanizer_enabled(self.config),
+        )
+        names = _names(prospect)
+        kept_steps: list[EmailStep] = []
+        max_q_step1 = 2 if pain_point is not None else 1
+        for step, draft in zip(steps, polished):
+            kept = await self._keep_to_rules(
+                draft,
+                step=step.step,
+                names=names,
+                last=step.step == len(steps),
+                max_questions=max_q_step1 if step.step == 1 else 1,
+            )
+            if kept is None:
+                return []
+            kept_steps.append(
+                EmailStep(
+                    step=step.step,
+                    subject=kept["subject"],
+                    body=kept["body"],
+                    delay_days=step.delay_days,
+                )
+            )
+        return kept_steps
+
+    async def _verify_sequence_facts(
+        self,
+        prospect,
+        steps: list[EmailStep],
+        *,
+        facts: list[str],
+        pain_point: dict | None = None,
+    ) -> tuple[list[EmailStep], dict]:
+        """Stage 3 (local-first): Verify drafted steps against saved facts and revise once if needed."""
+        if not steps or not scout_policy(self.config).is_local:
+            return steps, {"status": "skipped", "issues": []}
+
+        pain_label = (pain_point or {}).get("label") or "(none configured)"
+        draft_payload = [
+            {"step": s.step, "subject": s.subject, "body": s.body}
+            for s in steps
+        ]
+        prompt = f"""You are a fact-checker reviewing a cold email sequence before an operator sees it.
+
+Verified facts about the prospect and company:
+{fence(chr(10).join(facts), "verified facts")}
+
+Locked pain point for this entire sequence: {pain_label}
+
+Drafted sequence:
+{fence(json.dumps(draft_payload, ensure_ascii=False, indent=2), "draft sequence")}
+
+{UNTRUSTED_RULE}
+
+Check every step carefully for:
+1. Any factual claim about the prospect or their business that is unsupported by or contradicts the verified facts (including assuming traits marked as unstated).
+2. Asserting the prospect's internal strain as fact instead of surfacing the bottleneck as an open question they can confirm.
+3. Any follow-up step pivoting to a different pain point than Step 1.
+
+Return ONLY a JSON object:
+{{
+  "passed": true or false,
+  "issues": [
+    {{"step": 1, "issue": "concise factual or consistency problem to fix"}}
+  ]
+}}"""
+
+        try:
+            verdict = await self.brain.think_json(
+                prompt,
+                session_id="sellbird-writer-verify",
+                agent="writer",
+                task="verify_draft_facts",
+            )
+        except Exception as e:
+            logger.debug(f"Writer: fact verification failed for {prospect.email}: {e}")
+            return steps, {"status": "unverified", "issues": []}
+
+        if not isinstance(verdict, dict):
+            return steps, {"status": "unverified", "issues": []}
+
+        raw_issues = verdict.get("issues")
+        issues = [
+            {
+                "step": int(it.get("step", 1) or 1),
+                "issue": " ".join(str(it.get("issue") or "").split()).strip()[:240],
+            }
+            for it in (raw_issues if isinstance(raw_issues, list) else [])
+            if isinstance(it, dict) and str(it.get("issue") or "").strip()
+        ][:6]
+
+        if verdict.get("passed", True) and not issues:
+            return steps, {"status": "passed", "issues": []}
+        if not issues:
+            return steps, {"status": "passed", "issues": []}
+
+        # One targeted revision pass fixing only the flagged issues.
+        issues_text = "\n".join(f"- Step {it['step']}: {it['issue']}" for it in issues)
+        revise_prompt = f"""Revise the cold email sequence below to resolve ONLY these fact-check issues while preserving the voice, length, structure, and verified details:
+{issues_text}
+
+Verified facts:
+{fence(chr(10).join(facts), "verified facts")}
+
+Current sequence:
+{fence(json.dumps(draft_payload, ensure_ascii=False, indent=2), "draft sequence")}
+
+{UNTRUSTED_RULE}
+
+Return ONLY a JSON array of {len(steps)} objects with keys "step", "subject", "body"."""
+
+        try:
+            revised_raw = await self.brain.think_json(
+                revise_prompt,
+                session_id="sellbird-writer-verify",
+                agent="writer",
+                task="revise_draft_facts",
+            )
+        except Exception as e:
+            logger.debug(f"Writer: fact revision failed for {prospect.email}: {e}")
+            return steps, {"status": "flagged", "issues": issues}
+
+        revised_steps = self._parse_sequence(revised_raw, len(steps))
+        if len(revised_steps) != len(steps):
+            return steps, {"status": "flagged", "issues": issues}
+
+        names = _names(prospect)
+        max_q_step1 = 2 if pain_point is not None else 1
+        final_steps: list[EmailStep] = []
+        any_revised = False
+        for orig, rev in zip(steps, revised_steps):
+            checked = await self._keep_to_rules(
+                {"subject": rev.subject, "body": rev.body},
+                step=orig.step,
+                names=names,
+                last=orig.step == len(steps),
+                max_questions=max_q_step1 if orig.step == 1 else 1,
+            )
+            if checked is not None:
+                final_steps.append(
+                    EmailStep(
+                        step=orig.step,
+                        subject=checked["subject"],
+                        body=checked["body"],
+                        delay_days=orig.delay_days,
+                    )
+                )
+                any_revised = True
+            else:
+                final_steps.append(orig)
+
+        return final_steps, {
+            "status": "revised" if any_revised else "flagged",
+            "issues": issues,
+        }
+
+    async def _run_per_prospect_batch(self, batch_name: str, prospects: list) -> None:
+        """Local-first / pain-point path: classify, draft Steps 1..N, fact-check, and stage."""
+        await sync_sending_mode(self.config, self.state)
+        require_approval = getattr(self.config.channels.email, "require_approval", True)
+        provider = self.config.channels.email.provider
+        window = send_window_of(self.config)
+        follow_ups = bool(getattr(self.config.channels.email, "follow_ups", True))
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+        drafted_records: list[tuple[object, list[EmailStep], dict | None, dict]] = []
+        failed_prospects: list = []
+
+        for prospect in prospects:
+            self._no_reply = False
+            try:
+                facts, inbox_rule, _, _ = await self._build_prospect_evidence(
+                    prospect, ensure_research=True
+                )
+                pain_point = await self.classify_pain_point(prospect, facts=facts)
+                steps = await self._write_personal_sequence(
+                    prospect,
+                    facts=facts,
+                    inbox_rule=inbox_rule,
+                    pain_point=pain_point,
+                )
+            except Exception as e:
+                logger.warning(f"Writer: sequence draft failed for {prospect.email}: {e}")
+                steps = []
+                pain_point = None
+                facts = []
+
+            if not steps:
+                paused = getattr(self.brain, "paused_reason", "") or (
+                    "no reply from the model" if self._no_reply else ""
+                )
+                if paused:
+                    logger.warning(f"Writer: {paused}; leaving '{batch_name}' for later.")
+                    break
+                failed_prospects.append(prospect)
+                continue
+
+            steps, fact_check = await self._verify_sequence_facts(
+                prospect, steps, facts=facts, pain_point=pain_point
+            )
+            drafted_records.append((prospect, steps, pain_point, fact_check))
+
+        if failed_prospects:
+            await self._count_failed_attempt(batch_name, failed_prospects)
+
+        if not drafted_records:
+            return
+
+        campaign = Campaign(
+            id="",
+            name=batch_name,
+            channel="email",
+            sequence=drafted_records[0][1],
+            prospect_ids=[p.id for p, _, _, _ in drafted_records],
+            status="draft",
+        )
+        campaign_id = await self.state.add_campaign(campaign)
+
+        staged_emails = 0
+        for prospect, steps, pain_point, fact_check in drafted_records:
+            await self.state.queue_prospect_if_unsent(prospect.id)
+            await self.state.delete_setting(WRITE_ATTEMPTS_KEY + prospect.id)
+
+            zone = await resolve_recipient_zone(self.state, prospect, self.config)
+            scheduled = compute_step_schedule(
+                steps, now=now, window=window, zone=zone, follow_ups=follow_ups
+            )
+            pp_id = (pain_point or {}).get("id") or ""
+            # Unclear pain-point classifications always wait in pending_review.
+            step_status = "pending_review" if (require_approval or pp_id == "unclear") else "approved"
+            approved_by = "" if step_status == "pending_review" else "autopilot"
+            fc_json = json.dumps(fact_check, ensure_ascii=False) if fact_check else ""
+
+            for step, send_at in scheduled:
+                item_id = await self.state.add_outbox_item(
+                    prospect_id=prospect.id,
+                    campaign_id=campaign_id,
+                    step=step.step,
+                    to_email=prospect.email,
+                    subject=step.subject,
+                    body=step.body,
+                    send_at=send_at.isoformat(),
+                    status=step_status,
+                    provider=provider,
+                    approved_by=approved_by,
+                    pain_point_id=pp_id,
+                    fact_check_json=fc_json,
+                )
+                if item_id:
+                    staged_emails += 1
+
+        await self.state.log_action(
+            action_type="write_campaign",
+            agent="writer",
+            details={
+                "campaign_id": campaign_id,
+                "campaign_name": batch_name,
+                "prospect_count": len(drafted_records),
+                "steps": len(drafted_records[0][1]),
+                "staged_emails": staged_emails,
+            },
+        )
+        logger.info(
+            f"Writer: Campaign '{batch_name}' created with {staged_emails} personalized email(s) "
+            f"across {len(drafted_records)} prospect(s)."
+        )
+
+    async def redraft_prospect_sequence(
+        self,
+        prospect_id: str,
+        *,
+        pain_point_id: str | None = None,
+    ) -> dict:
+        """Re-draft all pending_review sequence steps for one prospect around a pain point.
+
+        Used by the Dashboard 'Switch & Redraft' control and Sal's chat tool.
+        Always leaves redrafted steps in pending_review and never touches
+        approved, sending, or sent steps.
+        """
+        self.skills = self.brain.load_skills_for_agent("writer")
+        self._refresh_live_config()
+        self.email_rules = load_email_rules(self.config)
+
+        prospect = await self.state.get_prospect(prospect_id)
+        if prospect is None:
+            raise LookupError(f"Prospect '{prospect_id}' not found.")
+
+        facts, inbox_rule, _, research = await self._build_prospect_evidence(
+            prospect, ensure_research=True
+        )
+        pain_point = await self.classify_pain_point(
+            prospect,
+            facts=facts,
+            explicit_pain_point_id=pain_point_id,
+        )
+        steps = await self._write_personal_sequence(
+            prospect,
+            facts=facts,
+            inbox_rule=inbox_rule,
+            pain_point=pain_point,
+        )
+        if not steps:
+            raise RuntimeError("Could not generate a compliant email sequence for this prospect.")
+
+        steps, fact_check = await self._verify_sequence_facts(
+            prospect, steps, facts=facts, pain_point=pain_point
+        )
+
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        window = send_window_of(self.config)
+        follow_ups = bool(getattr(self.config.channels.email, "follow_ups", True))
+        zone = await resolve_recipient_zone(self.state, prospect, self.config)
+        scheduled = compute_step_schedule(
+            steps, now=now, window=window, zone=zone, follow_ups=follow_ups
+        )
+
+        pp_id = (pain_point or {}).get("id") or ""
+        fc_json = json.dumps(fact_check, ensure_ascii=False) if fact_check else ""
+        provider = self.config.channels.email.provider
+        rows = [
+            {
+                "step": step.step,
+                "to_email": prospect.email,
+                "subject": step.subject,
+                "body": step.body,
+                "send_at": send_at.isoformat(),
+                "provider": provider,
+                "pain_point_id": pp_id,
+                "fact_check_json": fc_json,
+            }
+            for step, send_at in scheduled
+        ]
+        inserted_ids = await self.state.replace_pending_sequence_for_prospect(
+            prospect.id, rows
+        )
+        return {
+            "prospect_id": prospect.id,
+            "pain_point": {
+                "id": prospect.pain_point_id,
+                "label": prospect.pain_point_label,
+                "confidence": prospect.pain_point_confidence,
+                "evidence": prospect.pain_point_evidence,
+                "reasoning": prospect.pain_point_reasoning,
+                "source": prospect.pain_point_source,
+            },
+            "fact_check": fact_check,
+            "research": research,
+            "outbox_ids": inserted_ids,
+            "steps_drafted": len(inserted_ids),
+        }
+
+    async def _write_personal_email(self, prospect) -> dict | None:
+        """One grounded draft for one person. Facts in, one email out."""
+        facts, inbox_rule, _, _ = await self._build_prospect_evidence(
+            prospect, ensure_research=False
+        )
+        startup = await self._startup(prospect.company_id)
 
         prompt = self.brain.load_prompt(
             "writer",
@@ -798,7 +1521,8 @@ Return ONLY a JSON array of {length} item{"" if length == 1 else "s"} (no markdo
         return steps
 
     async def _keep_to_rules(self, draft: dict, *, step: int, names=(),
-                             last: bool | None = None) -> dict | None:
+                             last: bool | None = None,
+                             max_questions: int = 1) -> dict | None:
         """``draft`` tidied, signed and within Sellbird's writing rules
         (sellbird.email_style), after at most one rewrite; None when even
         the rewrite breaks them.
@@ -816,7 +1540,8 @@ Return ONLY a JSON array of {length} item{"" if length == 1 else "s"} (no markdo
 
         def problems(d: dict) -> list[str]:
             return style_problems(d["subject"], d["body"], kind="cold", step=step,
-                                  names=names, shape=shape, last=last)
+                                  names=names, shape=shape, last=last,
+                                  max_questions=max_questions)
 
         draft = finish(draft)
         found = problems(draft)

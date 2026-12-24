@@ -45,7 +45,7 @@
         },
         {
           "path": "sellbird/web/app.js",
-          "sha": "52f3d19d3e50dccb113985cc9ad7d75c1bdf2d98"
+          "sha": "ea1561ec2ee039e1f1911a4b319ce29abc364752"
         }
       ]
     },
@@ -64,20 +64,36 @@
         "approve draft email",
         "reject draft",
         "held email",
+        "pain point classification",
+        "switch and redraft",
+        "research dossier",
+        "unclear pain point",
         "pre-send gate",
         "send window",
         "why is my email held"
       ],
-      "summary": "One-at-a-time decisions desk where outgoing first emails, follow-ups, and replies wait for your approval.",
-      "details": "Each draft passes a deterministic pre-send gate checking merge tags, banned phrases, length, link limits, recipient match, and optional Precleared compliance checks before sending. In autopilot mode, messages with unfamiliar links, unknown phone numbers, or payment requests are held back for manual review. Approved cold emails respect each recipient's local business-hours send window.",
+      "summary": "Prospect-grouped decisions desk where multi-step email sequences and replies wait for your approval alongside each prospect's research dossier and pain point.",
+      "details": "Pending sequence emails are grouped per prospect so you can review Steps 1-N together under one card with the saved website Research Dossier, diagnosed Pain Point and evidence, and fact-check status. Switch & Redraft lets you change a prospect's pain point and regenerate all pending steps in place without touching approved or sent emails. Drafts flagged with an Unclear pain point or held for safety review are excluded from Approve All so you review them individually. Approved cold emails respect each recipient's local send window and pre-send gate.",
       "controls": [
         {
-          "label": "Approve (A) / Reject (R)",
-          "effect": "Approves the draft for delivery or rejects it from the queue."
+          "label": "Research dossier",
+          "effect": "Expands the website summary, enquiry/team cues, verbatim terms, and source links behind the sequence."
+        },
+        {
+          "label": "Pain point selector + Switch & Redraft",
+          "effect": "Locks a different configured pain point on the prospect and regenerates pending sequence steps around it."
+        },
+        {
+          "label": "Email 1 / 2 / 3 tabs",
+          "effect": "Switches between pending steps in the prospect's sequence inside the same review card."
+        },
+        {
+          "label": "Approve all steps / Approve (A) / Edit (E) / Skip (R)",
+          "effect": "Approves the whole sequence or individual step, edits inline, or skips the email."
         },
         {
           "label": "Previous / Next (K / J)",
-          "effect": "Steps through queued drafts one decision at a time."
+          "effect": "Steps through pending prospect cards one decision at a time."
         },
         {
           "label": "Turn off autopilot",
@@ -114,7 +130,7 @@
         },
         {
           "path": "sellbird/email_style.py",
-          "sha": "a08a4a65c71a264b38f2ee3da4585b8e89db41a4"
+          "sha": "20d0c80af43c2f5fffe0d9aa203dc9ba159060d0"
         },
         {
           "path": "sellbird/humanize.py",
@@ -130,11 +146,15 @@
         },
         {
           "path": "sellbird/agents/sender.py",
-          "sha": "f2ed959b08c7cca531e531f974d5096af0e4c456"
+          "sha": "172aa700d517ba1fab19a6c06cf8446854e3339a"
         },
         {
           "path": "sellbird/agents/writer.py",
-          "sha": "e608a425c0066e0da39b0f15025599daddfe5ca8"
+          "sha": "abb4f2b43e8cec5776e800691680f394f04202aa"
+        },
+        {
+          "path": "sellbird/sequence_staging.py",
+          "sha": "55019ba6021f700d77543513b5b49df8a57d5a97"
         },
         {
           "path": "sellbird/site_facts.py",
@@ -259,7 +279,7 @@
         "companies hiring"
       ],
       "summary": "Finds businesses matching your ICP using free OpenStreetMap or optional paid search sources, with mandatory cost estimates before running.",
-      "details": "Nothing runs or spends money until you press Estimate cost and then start discovery. Supports presets for ICP industries, YC startups, accelerator startups, recently funded companies, and companies hiring for your target roles, plus a spend cap.",
+      "details": "Nothing runs or spends money until you press Estimate cost and then start discovery. Screening reads each candidate company's key pages, persists a structured website research dossier (services, enquiry/booking cues, team cues, verbatim terms, and unknowns), and supports presets for ICP industries, YC startups, accelerator startups, recently funded companies, and companies hiring for your target roles, plus a spend cap.",
       "controls": [
         {
           "label": "Look for",
@@ -306,7 +326,7 @@
         },
         {
           "path": "sellbird/collectors/qualify.py",
-          "sha": "6e49c59b7868d31338f007d850db6c84b87b6276"
+          "sha": "b3f3e26086a8f70d4308d63d4e5b45db554236c1"
         },
         {
           "path": "sellbird/collectors/query_planner.py",
@@ -318,7 +338,7 @@
         },
         {
           "path": "sellbird/agents/scout.py",
-          "sha": "27a995c824bc1972b85077a7a1fbd021651c7a69"
+          "sha": "112075eaffb2179d7e3bda1898dbbebfff6ca279"
         },
         {
           "path": "sellbird/integrations/tech_detect.py",

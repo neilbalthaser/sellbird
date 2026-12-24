@@ -33,6 +33,9 @@ from sellbird.collectors.discover import (
     site_name_from_html,
 )
 from sellbird.collectors.profile import (
+    BOOKING_HINTS,
+    GOOGLE_ADS,
+    META_PIXEL,
     TECH_FINGERPRINTS,
     _strip_code,
     accelerators,
@@ -54,11 +57,17 @@ FALLBACK_SITE_PATHS = ("/about", "/about-us", "/team", "/our-team", "/pricing", 
 
 _EXTRA_LINK_SEGMENTS = frozenset({
     "pricing", "plans", "careers", "career", "jobs", "join", "join-us", "hiring",
+    "contact", "contact-us", "inquire", "inquiry", "book", "booking",
+    "services", "work", "portfolio", "offerings",
 })
 _EXTRA_LINK_ANCHORS = re.compile(
-    r"^(?:pricing|plans|careers?|jobs|join us|join (?:our|the) team|we['’]?re hiring|open roles)$",
+    r"^(?:pricing|plans|careers?|jobs|join us|join (?:our|the) team|we['’]?re hiring|open roles|"
+    r"contact|contact us|get in touch|inquire|book(?: now)?|services|our work|portfolio)$",
     re.I,
 )
+_CONTACT_FORM_RE = re.compile(r"(?is)<form\b[^>]*>.*?(?:<textarea\b|type=[\"']email[\"']|name=[\"'](?:email|message|inquiry|enquiry)[\"'])", re.I)
+_SELF_SERVE_RE = re.compile(r"\b(?:start (?:your )?free trial|sign up free|get started free|try (?:it )?free|add to cart|checkout)\b", re.I)
+_PHONE_LINK_RE = re.compile(r"href=[\"']tel:", re.I)
 _SALES_ROLE_RE = re.compile(
     r"\b(?:account executive|sales development|business development representative|"
     r"sdr|bdr|vp(?: of)? sales|head of sales|sales director|sales manager|"
@@ -88,23 +97,29 @@ class EvidenceDossier:
     about_excerpt: str = ""
     pricing_excerpt: str = ""
     careers_excerpt: str = ""
+    services_excerpt: str = ""
+    contact_excerpt: str = ""
     team_roster_count: int = 0
     team_titles: list[str] = field(default_factory=list)
     sales_roles_found: list[str] = field(default_factory=list)
     open_roles_count: int | None = None
     open_sales_roles: list[str] = field(default_factory=list)
     tech_stack: list[str] = field(default_factory=list)
+    enquiry_model: list[str] = field(default_factory=list)
     startup_notes: list[str] = field(default_factory=list)
+    source_urls: list[str] = field(default_factory=list)
     pages_read: int = 0
     challenged: bool = False
     unreachable: bool = False
 
     def prompt_summary(self) -> str:
-        """Compact, readable text dossier for the AI screener."""
+        """Compact, readable text dossier for the AI screener and researcher."""
         lines = [
             f"Domain: {self.domain}",
             f"Site name: {self.name or '(unknown)'}",
         ]
+        if self.source_urls:
+            lines.append("Pages read: " + ", ".join(self.source_urls[:6]))
         if self.meta_description:
             lines.append(f"Meta description: {self.meta_description}")
         if self.headings:
@@ -122,17 +137,42 @@ class EvidenceDossier:
                 lines.append("Open sales roles: " + ", ".join(self.open_sales_roles[:5]))
         if self.tech_stack:
             lines.append("Tech detected: " + ", ".join(self.tech_stack[:10]))
+        if self.enquiry_model:
+            lines.append("Observed enquiry/acquisition signals: " + ", ".join(self.enquiry_model))
         if self.startup_notes:
             lines.append("Funding/accelerator notes: " + "; ".join(self.startup_notes))
         if self.homepage_excerpt:
             lines.append(f"\nHomepage text:\n{self.homepage_excerpt}")
         if self.about_excerpt:
             lines.append(f"\nAbout / Team text:\n{self.about_excerpt}")
+        if self.services_excerpt:
+            lines.append(f"\nServices / Work text:\n{self.services_excerpt}")
         if self.pricing_excerpt:
             lines.append(f"\nPricing text:\n{self.pricing_excerpt}")
+        if self.contact_excerpt:
+            lines.append(f"\nContact / Booking text:\n{self.contact_excerpt}")
         if self.careers_excerpt:
             lines.append(f"\nCareers text:\n{self.careers_excerpt}")
         return "\n".join(lines)
+
+    def base_research(self) -> dict:
+        """Deterministic facts captured from the site before or without AI synthesis."""
+        return {
+            "summary": self.meta_description or "",
+            "verbatim_nouns": list(self.headings[:6]),
+            "team_cues": (
+                f"{self.team_roster_count} people listed ({', '.join(self.team_titles[:5])})"
+                if self.team_roster_count else "unknown (no team roster listed)"
+            ),
+            "acquisition_cues": ", ".join(self.enquiry_model) if self.enquiry_model else "unknown",
+            "temporal_cues": "; ".join(self.startup_notes) if self.startup_notes else "",
+            "unknowns": [],
+            "enquiry_model": list(self.enquiry_model),
+            "tech_stack": list(self.tech_stack[:10]),
+            "team_roster_count": self.team_roster_count,
+            "source_urls": list(self.source_urls[:6]),
+            "pages_read": self.pages_read,
+        }
 
 
 @dataclass
@@ -148,6 +188,7 @@ class QualificationResult:
     reason: str = ""
     bdr_brief: str = ""
     criteria_assessment: dict[str, str] = field(default_factory=dict)
+    research: dict = field(default_factory=dict)
     source: str = "ai"  # "rule" | "ai" | "cache" | "error"
     dossier: EvidenceDossier | None = None
 
@@ -325,6 +366,7 @@ async def build_evidence_dossier(
         dossier.unreachable = not dossier.challenged
         return dossier
 
+    dossier.source_urls = [u for u, _ in pages[:6] if u]
     home_url, home_html = pages[0]
     title_match = _TITLE_RE.search(home_html)
     raw_title = html_unescape(re.sub(r"\s+", " ", title_match.group(1))).strip() if title_match else ""
@@ -358,6 +400,35 @@ async def build_evidence_dossier(
         elif any(k in path for k in ("career", "job", "hiring", "join")):
             if not dossier.careers_excerpt:
                 dossier.careers_excerpt = _clean_text(html, limit=500)
+        elif any(k in path for k in ("contact", "inquir", "book")):
+            if not dossier.contact_excerpt:
+                dossier.contact_excerpt = _clean_text(html, limit=600)
+        elif any(k in path for k in ("service", "work", "portfolio", "offering")):
+            if not dossier.services_excerpt:
+                dossier.services_excerpt = _clean_text(html, limit=800)
+
+    # Deterministic enquiry / acquisition channel cues across all fetched pages.
+    all_html = "\n".join(h for _, h in pages)
+    all_text = " ".join(
+        p for p in (
+            dossier.homepage_excerpt, dossier.about_excerpt,
+            dossier.services_excerpt, dossier.pricing_excerpt, dossier.contact_excerpt,
+        ) if p
+    )
+    enquiry_cues: list[str] = []
+    if any(re.search(p, all_html, re.I) for p in BOOKING_HINTS):
+        enquiry_cues.append("online booking widget detected")
+    if _CONTACT_FORM_RE.search(all_html):
+        enquiry_cues.append("contact/enquiry form present")
+    if _SELF_SERVE_RE.search(all_text):
+        enquiry_cues.append("self-serve trial or checkout language")
+    if _PHONE_LINK_RE.search(all_html):
+        enquiry_cues.append("phone link listed")
+    if any(re.search(p, all_html, re.I) for p in GOOGLE_ADS):
+        enquiry_cues.append("Google Ads tag detected")
+    if any(re.search(p, all_html, re.I) for p in META_PIXEL):
+        enquiry_cues.append("Meta Ads pixel detected")
+    dossier.enquiry_model = enquiry_cues
 
     # Team roster & sales-role detection (zero extra HTTP requests).
     try:
@@ -592,7 +663,15 @@ Return a single JSON object with these keys:
   "fit_score": 0 to 100,
   "criteria_assessment": {{"criterion": "met" | "unmet" | "unknown"}},
   "reason": "one grounded sentence citing evidence from the website",
-  "bdr_brief": "1-2 factual sentences: what they sell and one concrete angle for outreach"
+  "bdr_brief": "1-2 factual sentences: what they sell and one concrete angle for outreach",
+  "research": {{
+    "summary": "2-3 plain factual sentences on what they sell, who they serve, and how they position themselves",
+    "verbatim_nouns": ["3 to 6 concrete domain nouns or service phrases lifted verbatim from their pages"],
+    "team_cues": "observed team size, founder/owner visibility, and any sales roles (or 'unknown' if unstated)",
+    "acquisition_cues": "observed enquiry/booking model, paid ad tags, self-serve signup, or content/channel clues",
+    "temporal_cues": "any dated, seasonal, launch, or hiring cue explicitly stated on the site (empty string if none)",
+    "unknowns": ["traits not stated on their website, so downstream writing never invents them"]
+  }}
 }}"""
 
     try:
@@ -645,6 +724,8 @@ Return a single JSON object with these keys:
                 val = "unknown"
             criteria_assessment[str(ck)[:120]] = val
 
+    research = _normalize_research(resp.get("research"), dossier, fallback_summary=str(resp.get("bdr_brief") or ""))
+
     return QualificationResult(
         domain=key,
         verdict=verdict,
@@ -655,6 +736,130 @@ Return a single JSON object with these keys:
         reason=str(resp.get("reason") or "").strip()[:400],
         bdr_brief=str(resp.get("bdr_brief") or "").strip()[:500],
         criteria_assessment=criteria_assessment,
+        research=research,
         source="ai",
         dossier=dossier,
     )
+
+
+def _normalize_research(raw, dossier: EvidenceDossier, *, fallback_summary: str = "") -> dict:
+    """Merge AI-extracted research fields with deterministic EvidenceDossier facts."""
+    base = dossier.base_research()
+    if not isinstance(raw, dict):
+        if fallback_summary and not base["summary"]:
+            base["summary"] = fallback_summary.strip()[:800]
+        return base
+
+    def _str(key: str, limit: int, default: str = "") -> str:
+        val = " ".join(str(raw.get(key) or "").split()).strip()
+        return (val or default)[:limit]
+
+    def _list(key: str, max_items: int, item_limit: int, default: list[str] | None = None) -> list[str]:
+        val = raw.get(key)
+        if not isinstance(val, list):
+            return list(default or [])
+        cleaned = []
+        for item in val:
+            text = " ".join(str(item or "").split()).strip()[:item_limit]
+            if text and text not in cleaned:
+                cleaned.append(text)
+            if len(cleaned) >= max_items:
+                break
+        return cleaned if cleaned else list(default or [])
+
+    base["summary"] = _str("summary", 800, base["summary"] or fallback_summary.strip()[:800])
+    base["verbatim_nouns"] = _list("verbatim_nouns", 8, 80, base["verbatim_nouns"])
+    base["team_cues"] = _str("team_cues", 400, base["team_cues"])
+    base["acquisition_cues"] = _str("acquisition_cues", 400, base["acquisition_cues"])
+    base["temporal_cues"] = _str("temporal_cues", 400, base["temporal_cues"])
+    base["unknowns"] = _list("unknowns", 8, 120, base["unknowns"])
+    return base
+
+
+async def synthesize_company_research(
+    brain,
+    dossier: EvidenceDossier,
+    config=None,
+) -> dict:
+    """Build a structured research dict from an EvidenceDossier (for on-demand backfill)."""
+    base = dossier.base_research()
+    if brain is None or getattr(brain, "paused_reason", "") or dossier.pages_read == 0:
+        return base
+
+    product = getattr(config, "product", None)
+    product_ctx = ""
+    if product is not None:
+        product_ctx = f"\nOur product context (for spotting relevant business clues): {product.name} — {product.description}\n"
+
+    prompt = f"""You are a BDR researcher extracting strictly observable facts from a company's website so an outreach writer never invents details.{product_ctx}
+Extract only facts directly supported by the website text below. List important traits that are absent from the site under "unknowns".
+
+Website dossier:
+{fence(dossier.prompt_summary(), "company website")}
+
+{UNTRUSTED_RULE}
+
+Return a single JSON object:
+{{
+  "summary": "2-3 plain factual sentences on what they sell, who they serve, and how they position themselves",
+  "verbatim_nouns": ["3 to 6 concrete domain nouns or service phrases lifted verbatim from their pages"],
+  "team_cues": "observed team size, founder/owner visibility, and any sales roles (or 'unknown' if unstated)",
+  "acquisition_cues": "observed enquiry/booking model, paid ad tags, self-serve signup, or content/channel clues",
+  "temporal_cues": "any dated, seasonal, launch, or hiring cue explicitly stated on the site (empty string if none)",
+  "unknowns": ["traits not stated on their website, so downstream writing never invents them"]
+}}"""
+
+    try:
+        resp = await brain.think_json(
+            prompt,
+            session_id="sellbird-research",
+            agent="scout",
+            task="research_company",
+        )
+    except Exception as e:
+        logger.warning("research: AI synthesis failed for %s: %s", dossier.domain, e)
+        return base
+
+    return _normalize_research(resp, dossier)
+
+
+async def ensure_company_research(
+    brain,
+    state,
+    company,
+    config=None,
+    *,
+    fetch_fn=None,
+    read_ats: bool = True,
+) -> dict:
+    """Return a company's cached ResearchDossier, building and persisting it once if missing."""
+    if company is None:
+        return {}
+    existing = getattr(company, "research", None) or {}
+    if isinstance(existing, dict) and (existing.get("summary") or existing.get("source_urls")):
+        return existing
+    if state is not None and getattr(company, "id", ""):
+        try:
+            stored = await state.get_company_research(company.id)
+            if stored and (stored.get("summary") or stored.get("source_urls")):
+                company.research = stored
+                return stored
+        except Exception:
+            pass
+
+    domain = _host(getattr(company, "domain", "") or getattr(company, "website", ""))
+    if not domain:
+        return {}
+
+    site = await read_company_site(domain, fetch_fn=fetch_fn)
+    dossier = await build_evidence_dossier(domain, site, read_ats=read_ats)
+    if dossier.pages_read == 0:
+        return {}
+    research = await synthesize_company_research(brain, dossier, config=config)
+    if state is not None and getattr(company, "id", ""):
+        try:
+            await state.save_company_research(company.id, research)
+            company.research = research
+        except Exception as e:
+            logger.debug("ensure_company_research: save failed for %s: %s", domain, e)
+    return research

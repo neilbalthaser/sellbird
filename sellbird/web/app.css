@@ -1673,6 +1673,44 @@ th { font: 500 12px/16px var(--sans); letter-spacing: 0; text-transform: none; c
 .agentnote svg { width: 16px; height: 16px; flex: none; margin-top: 1px; stroke: var(--accent); fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .agentnote b { font-weight: 600; }
 
+/* ── Research dossier, pain-point switcher & sequence step tabs ── */
+.dossier-box { display: block; }
+.dossier-sum { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; list-style: none; }
+.dossier-sum::-webkit-details-marker { display: none; }
+.dossier-body { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.dossier-line { margin: 0; }
+.dossier-meta { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--fg2); }
+.dossier-links { font-size: 12px; color: var(--fg3); }
+.dossier-links a { color: var(--accent); text-decoration: none; }
+.dossier-links a:hover { text-decoration: underline; }
+
+.pp-bar {
+  display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: space-between;
+  margin-top: 10px; padding: 10px 14px; border-radius: var(--r-tile);
+  border: 1px solid var(--line); background: var(--surface); font-size: 13px;
+}
+.pp-bar.pp-unclear { border-color: color-mix(in srgb, var(--warn, #d97706) 55%, var(--line)); background: color-mix(in srgb, var(--warn, #d97706) 8%, var(--surface)); }
+.pp-info { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.pp-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pp-src { font-size: 12px; }
+.pp-why { font-size: 12.5px; color: var(--fg2); line-height: 17px; }
+.pp-ctrl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pp-select { width: auto; min-width: 190px; max-width: 260px; padding: 5px 8px; font-size: 12.5px; }
+.tag.t-pp { background: var(--soft); color: var(--accent); border: 1px solid var(--accent-line); }
+.tag.t-warn { background: color-mix(in srgb, var(--warn, #d97706) 15%, transparent); color: var(--warn, #b45309); }
+
+.seq-tabs { display: flex; gap: 6px; margin: 12px 0 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; flex-wrap: wrap; }
+.seq-tab {
+  padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: transparent;
+  color: var(--fg2); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+}
+.seq-tab:hover { border-color: var(--accent); color: var(--fg); }
+.seq-tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+.company-pains { display: flex; flex-direction: column; gap: 14px; margin-bottom: 10px; }
+.company-pain { padding-bottom: 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.company-pain-head { display: flex; gap: 10px; align-items: flex-end; }
+
 /* ── "What [agent] did": the agent's log, mixed with yours ── */
 .log { padding: 4px 0; }
 .logrow { display: grid; grid-template-columns: 64px 22px minmax(0, 1fr); column-gap: 10px; padding: 9px 20px; align-items: start; }
