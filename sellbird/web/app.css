@@ -1102,7 +1102,7 @@ select.form-input { padding-right: 8px; }
 }
 
 .toast {
-  position: fixed; bottom: 104px; left: 50%; translate: -50% 0; z-index: 60; width: max-content; max-width: min(420px, calc(100vw - 32px));
+  position: fixed; inset: auto auto 104px 50%; margin: 0; border: 0; translate: -50% 0; z-index: 60; width: max-content; max-width: min(420px, calc(100vw - 32px));
   padding: 10px 14px; border-radius: var(--r-md); font-size: var(--fs-ui); font-weight: 500;
   box-shadow: var(--shadow-pop);
   transition-property: opacity, translate; transition-duration: 250ms; transition-timing-function: var(--ease-out);

@@ -577,8 +577,21 @@ function showToast(msg, type) {
   const t = document.createElement('div');
   t.className = 'toast ' + type;
   t.textContent = msg;
-  document.body.appendChild(t);
-  setTimeout(() => t.remove(), 2600);
+  const usePopover = typeof t.showPopover === 'function';
+  if (usePopover) {
+    t.setAttribute('popover', 'manual');
+    document.body.appendChild(t);
+    try { t.showPopover(); } catch {}
+  } else {
+    const host = document.querySelector('dialog[open]') || document.body;
+    host.appendChild(t);
+  }
+  setTimeout(() => {
+    if (usePopover && typeof t.hidePopover === 'function') {
+      try { t.hidePopover(); } catch {}
+    }
+    t.remove();
+  }, 2600);
 }
 
 function toggleVisibility(inputId) {
@@ -4025,8 +4038,8 @@ function openInbox(i) {
     ? '<button class="btn btn-primary" onclick="inboxAction(' + id + ',\'resume\')">Resume sending</button>'
     : '<button class="btn btn-secondary" onclick="inboxAction(' + id + ',\'pause\')">Pause</button>';
   inboxDialog(inboxDialogHead(escHtml(ib.address), inboxBadge(ib) + ' ' + escHtml(ib.name || '')) +
-    '<div class="modal-body">' + body + '</div>' +
-    '<div class="modal-foot"><button class="btn btn-ghost" onclick="testInbox(' + id + ')">Check connection</button>' + pauseBtn + '</div>');
+    '<div class="modal-body"><div id="ib-test-result"></div>' + body + '</div>' +
+    '<div class="modal-foot"><button class="btn btn-ghost" id="ib-test-btn" onclick="testInbox(' + id + ')">Check connection</button>' + pauseBtn + '</div>');
 }
 
 async function inboxPost(path, body, done, keepOpen) {
@@ -4061,10 +4074,41 @@ function removeInbox(id) {
 }
 
 async function testInbox(id) {
+  const btn = document.getElementById('ib-test-btn');
+  const resultEl = document.getElementById('ib-test-result');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Checking\u2026';
+  }
+  if (resultEl) {
+    resultEl.innerHTML = '<div class="notice info">Checking the connection&hellip;</div>';
+    resultEl.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+  }
   showToast('Checking the connection...', 'info');
-  const r = await api('/api/inboxes/' + encodeURIComponent(id) + '/test', {method: 'POST'});
-  if (r && r.success) showToast(r.detail || (r.ok ? 'Connected' : 'Not connected'), r.ok ? 'success' : 'error');
-  else showToast((r && r.message) || 'Couldn\'t check it.', 'error');
+  try {
+    const r = await api('/api/inboxes/' + encodeURIComponent(id) + '/test', {method: 'POST'});
+    if (r && r.success) {
+      const msg = r.detail || (r.ok ? 'Connected' : 'Not connected');
+      if (resultEl) {
+        resultEl.innerHTML = '<div class="notice ' + (r.ok ? 'good' : 'bad') + '"><b>' +
+          (r.ok ? 'Connected.' : 'Connection check failed.') + '</b> ' + escHtml(msg) + '</div>';
+        resultEl.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+      }
+      showToast(msg, r.ok ? 'success' : 'error');
+      if (r.ok) loadInboxes();
+    } else {
+      const msg = (r && r.message) || 'Couldn\'t check it.';
+      if (resultEl) {
+        resultEl.innerHTML = '<div class="notice bad"><b>Connection check failed.</b> ' + escHtml(msg) + '</div>';
+      }
+      showToast(msg, 'error');
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Check connection';
+    }
+  }
 }
 
 // Adding an inbox
