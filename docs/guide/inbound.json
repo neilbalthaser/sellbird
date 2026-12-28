@@ -156,7 +156,7 @@
         "turn mention into lead"
       ],
       "summary": "Lists places where people wrote about your brand, a competitor, or your topic so you can turn them into leads or copy a reply.",
-      "details": "Sellbird checks public sources periodically without logging in to social accounts and never posts replies automatically.",
+      "details": "Sellbird checks enabled sources periodically (using public feeds, API keys, or a read-only connected host browser session for Reddit) and never posts replies automatically.",
       "controls": [
         {
           "label": "What is watched",
@@ -180,7 +180,7 @@
       "source_files": [
         {
           "path": "sellbird/mentions.py",
-          "sha": "7a844fccfe05a0ef7b77839ab48f0870e49ba522"
+          "sha": "1969ae3130a01aaff04e157977d2d0e634dcd28c"
         }
       ]
     },
@@ -200,7 +200,7 @@
         "check mentions now"
       ],
       "summary": "Configures the brand names, competitors, and topic phrases Sellbird watches across public sources.",
-      "details": "Add or toggle watched terms and sources. Runs a few times a day without signing in to any social account, and supports manual checks on demand.",
+      "details": "Add or toggle watched terms and sources. Runs a few times a day with manual checks on demand; Reddit uses either API credentials or a connected host browser session.",
       "controls": [
         {
           "label": "Check now",
@@ -222,11 +222,15 @@
       "source_files": [
         {
           "path": "sellbird/mentions.py",
-          "sha": "7a844fccfe05a0ef7b77839ab48f0870e49ba522"
+          "sha": "1969ae3130a01aaff04e157977d2d0e634dcd28c"
         },
         {
           "path": "sellbird/web/index.html",
           "sha": "f638e0338b715c7a1b2da9d5e41986336f855012"
+        },
+        {
+          "path": "sellbird/integrations/sal_web.py",
+          "sha": "b73bb3fd0c21ee877dd6ccaf3f4110a006f93da6"
         }
       ]
     }

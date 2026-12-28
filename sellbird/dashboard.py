@@ -2157,6 +2157,8 @@ async def get_mentions():
         found = await state.get_mentions(limit=200)
         mentions_total = await _count_rows("SELECT COUNT(*) AS n FROM mentions")
         last = await state.get_setting(mentions.LAST_CHECK_KEY)
+        from sellbird.integrations.sal_web import fetch_sal_web_sites
+        web_bridge_reachable, web_bridge_sites = await fetch_sal_web_sites()
         return {
             "mentions": found,
             "mentions_total": mentions_total,
@@ -2164,7 +2166,11 @@ async def get_mentions():
             "new": sum(1 for m in found if m["status"] == "new"),
             "watches": await state.get_mention_watches(),
             "watch_kinds": mentions.WATCH_KIND_WORDS,
-            "sources": mentions.sources_status(config),
+            "sources": mentions.sources_status(
+                config,
+                web_bridge_reachable=web_bridge_reachable,
+                web_bridge_sites=web_bridge_sites,
+            ),
             "last_check": last,
             "last_problems": await state.get_setting(mentions.LAST_REPORT_KEY),
             "wait_minutes": await mentions.minutes_until_allowed(state),

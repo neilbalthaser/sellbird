@@ -123,10 +123,13 @@ def _env(env, name: str) -> str:
     return str((env if env is not None else os.environ).get(name, "") or "").strip()
 
 
-def source_ready(key: str, env=None) -> bool:
+def source_ready(key: str, env=None, *, web_bridge_sites: list[dict] | None = None) -> bool:
     """Does this source have what it needs to run?"""
     if key == "reddit":
-        return bool(_env(env, "REDDIT_CLIENT_ID") and _env(env, "REDDIT_CLIENT_SECRET"))
+        if _env(env, "REDDIT_CLIENT_ID") and _env(env, "REDDIT_CLIENT_SECRET"):
+            return True
+        from sellbird.integrations.sal_web import site_ready
+        return site_ready(web_bridge_sites, "reddit.com")
     if key == "youtube":
         return bool(_env(env, "YOUTUBE_API_KEY"))
     if key == "web":
@@ -139,12 +142,37 @@ def spends_credits(key: str, env=None) -> bool:
     return key == "web" and bool(_env(env, "SERPER_API_KEY"))
 
 
-def sources_status(config, env=None) -> list[dict]:
+def sources_status(
+    config,
+    env=None,
+    *,
+    web_bridge_reachable: bool = False,
+    web_bridge_sites: list[dict] | None = None,
+) -> list[dict]:
     """Every source, whether it is on in the config, and whether it can run."""
     chosen = list(getattr(getattr(config, "mentions", None), "sources", []) or [])
-    return [{"key": key, "label": meta["label"], "needs": meta["needs"], "cost": meta["cost"],
-             "on": key in chosen, "ready": source_ready(key, env),
-             "spends": spends_credits(key, env)} for key, meta in SOURCES.items()]
+    from sellbird.integrations.sal_web import site_ready
+    out = []
+    for key, meta in SOURCES.items():
+        needs = list(meta["needs"])
+        cost = meta["cost"]
+        if key == "reddit" and not (_env(env, "REDDIT_CLIENT_ID") and _env(env, "REDDIT_CLIENT_SECRET")):
+            if site_ready(web_bridge_sites, "reddit.com"):
+                needs = []
+                cost = "Free via connected host browser session"
+            elif web_bridge_reachable:
+                needs = ["Connect Reddit in host Settings → Privacy → Connected Sites"]
+                cost = "Free via host browser session (sign in once)"
+        out.append({
+            "key": key,
+            "label": meta["label"],
+            "needs": needs,
+            "cost": cost,
+            "on": key in chosen,
+            "ready": source_ready(key, env, web_bridge_sites=web_bridge_sites),
+            "spends": spends_credits(key, env),
+        })
+    return out
 
 
 # ── the sources ──
@@ -191,34 +219,89 @@ async def _news(client, term, since, limit, env) -> list[dict]:
     return found
 
 
-async def _reddit(client, term, since, limit, env) -> list[dict]:
-    token = await client.post(
-        "https://www.reddit.com/api/v1/access_token", data={"grant_type": "client_credentials"},
-        auth=(_env(env, "REDDIT_CLIENT_ID"), _env(env, "REDDIT_CLIENT_SECRET")))
-    token.raise_for_status()
-    access = token.json().get("access_token")
-    if not access:
-        raise RuntimeError("Reddit did not accept the app's id and secret")
-    days = (datetime.now(timezone.utc) - since).days
-    response = await client.get(
-        "https://oauth.reddit.com/search",
-        params={"q": f'"{term}"', "sort": "new", "limit": limit, "type": "link",
-                "t": "day" if days <= 1 else "week" if days <= 7 else "month"},
-        headers={"Authorization": f"Bearer {access}"})
-    response.raise_for_status()
-    found = []
-    for child in ((response.json().get("data") or {}).get("children") or []):
-        post = child.get("data") or {}
-        title, body = _text(post.get("title"), 200), _text(post.get("selftext"), 1500)
-        created = float(post.get("created_utc") or 0)
-        if not post.get("permalink") or created < since.timestamp() or not _has_term(term, title, body):
+_REDDIT_POST_URL = re.compile(
+    r"^https?://(?:www\.|old\.)?reddit\.com(/r/([^/\s?#]+)/comments/([^/\s?#]+)(?:/([^/\s?#]*))?/?)",
+    re.I,
+)
+_REDDIT_NOISE_LABEL = re.compile(r"^(?:\d+\s+comments?|comments?|share|save|hide|report|crosspost|view\s+all)$", re.I)
+
+
+def _parse_reddit_bridge_posts(page: dict, term: str, limit: int) -> list[dict]:
+    """Extract normalized mention rows from a rendered Reddit search page returned by sal_web."""
+    by_post_id: dict[str, dict] = {}
+    order: list[str] = []
+    for item in (page.get("links") or []):
+        raw_url = str(item.get("url") or "").strip()
+        m = _REDDIT_POST_URL.match(raw_url)
+        if not m:
             continue
-        sub = _text(post.get("subreddit_name_prefixed"), 60)
-        found.append({"url": "https://www.reddit.com" + str(post["permalink"]),
-                      "title": f"{sub}: {title}" if sub else title, "body": body,
-                      "author": _text(post.get("author"), 80),
-                      "posted_at": datetime.fromtimestamp(created, timezone.utc).isoformat()[:19]})
+        path, sub, post_id, slug = m.group(1), m.group(2), m.group(3), m.group(4) or ""
+        canonical = "https://www.reddit.com" + path
+        label = _text(item.get("text"), 200)
+        if not label or _REDDIT_NOISE_LABEL.match(label):
+            continue
+        existing = by_post_id.get(post_id)
+        if existing is None:
+            by_post_id[post_id] = {"url": canonical, "sub": sub, "title": label, "slug": slug.replace("_", " ")}
+            order.append(post_id)
+        elif len(label) > len(existing["title"]):
+            existing["title"] = label
+
+    found: list[dict] = []
+    for post_id in order:
+        entry = by_post_id[post_id]
+        title = entry["title"]
+        if not _has_term(term, title, entry["slug"]):
+            continue
+        sub = entry["sub"]
+        found.append({
+            "url": entry["url"],
+            "title": f"r/{sub}: {title}" if sub else title,
+            "body": "",
+            "author": "",
+            "posted_at": datetime.now(timezone.utc).isoformat()[:19],
+        })
+        if len(found) >= limit:
+            break
     return found
+
+
+async def _reddit(client, term, since, limit, env) -> list[dict]:
+    client_id, client_secret = _env(env, "REDDIT_CLIENT_ID"), _env(env, "REDDIT_CLIENT_SECRET")
+    days = (datetime.now(timezone.utc) - since).days
+    window = "day" if days <= 1 else "week" if days <= 7 else "month"
+
+    if client_id and client_secret:
+        token = await client.post(
+            "https://www.reddit.com/api/v1/access_token", data={"grant_type": "client_credentials"},
+            auth=(client_id, client_secret))
+        token.raise_for_status()
+        access = token.json().get("access_token")
+        if not access:
+            raise RuntimeError("Reddit did not accept the app's id and secret")
+        response = await client.get(
+            "https://oauth.reddit.com/search",
+            params={"q": f'"{term}"', "sort": "new", "limit": limit, "type": "link", "t": window},
+            headers={"Authorization": f"Bearer {access}"})
+        response.raise_for_status()
+        found = []
+        for child in ((response.json().get("data") or {}).get("children") or []):
+            post = child.get("data") or {}
+            title, body = _text(post.get("title"), 200), _text(post.get("selftext"), 1500)
+            created = float(post.get("created_utc") or 0)
+            if not post.get("permalink") or created < since.timestamp() or not _has_term(term, title, body):
+                continue
+            sub = _text(post.get("subreddit_name_prefixed"), 60)
+            found.append({"url": "https://www.reddit.com" + str(post["permalink"]),
+                          "title": f"{sub}: {title}" if sub else title, "body": body,
+                          "author": _text(post.get("author"), 80),
+                          "posted_at": datetime.fromtimestamp(created, timezone.utc).isoformat()[:19]})
+        return found
+
+    from sellbird.integrations.sal_web import read_web_page
+    search_url = f"https://www.reddit.com/search/?q={quote(term, safe='')}&sort=new&t={window}"
+    page = await read_web_page(search_url, scroll_steps=1)
+    return _parse_reddit_bridge_posts(page, term, limit)
 
 
 async def _youtube(client, term, since, limit, env) -> list[dict]:
@@ -301,6 +384,11 @@ async def check(state, config, *, env=None, allow_paid: bool = True, client=None
         return report
     since = datetime.now(timezone.utc) - timedelta(days=settings.lookback_days)
     await state.set_setting(LAST_CHECK_KEY, datetime.now(timezone.utc).replace(tzinfo=None).isoformat())
+    web_bridge_sites: list[dict] | None = None
+    if "reddit" in settings.sources and not (_env(env, "REDDIT_CLIENT_ID") and _env(env, "REDDIT_CLIENT_SECRET")):
+        from sellbird.integrations.sal_web import fetch_sal_web_sites
+        _, web_bridge_sites = await fetch_sal_web_sites()
+
     own = client is None
     client = client or httpx.AsyncClient(timeout=TIMEOUT, headers={"User-Agent": USER_AGENT}, follow_redirects=False)
     try:
@@ -308,8 +396,8 @@ async def check(state, config, *, env=None, allow_paid: bool = True, client=None
             if key not in _FETCHERS:
                 report["problems"].append(f"{key}: not a source Sellbird knows")
                 continue
-            if not source_ready(key, env):
-                report["skipped"].append(f"{SOURCES[key]['label']}: no key")
+            if not source_ready(key, env, web_bridge_sites=web_bridge_sites):
+                report["skipped"].append(f"{SOURCES[key]['label']}: not connected")
                 continue
             if spends_credits(key, env) and not allow_paid:
                 report["skipped"].append(f"{SOURCES[key]['label']}: spends credits, so only you can run it")
